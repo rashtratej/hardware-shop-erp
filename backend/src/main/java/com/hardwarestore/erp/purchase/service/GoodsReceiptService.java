@@ -105,6 +105,16 @@ public class GoodsReceiptService {
                         "Received quantity must be greater than zero"
                 );
             }
+            try {
+                itemRequest.receivedQuantity().setScale(
+                        orderItem.getProduct().getUom().getQuantityScale(),
+                        java.math.RoundingMode.UNNECESSARY
+                );
+            } catch (ArithmeticException exception) {
+                throw new ResourceConflictException(
+                        "Received quantity exceeds the unit of measure precision"
+                );
+            }
 
             if (itemRequest.receivedQuantity()
                     .compareTo(orderItem.getOutstandingQuantity()) > 0) {
@@ -167,6 +177,7 @@ public class GoodsReceiptService {
             inventoryService.receivePurchaseGoods(
                     prepared.orderItem().getProduct().getId(),
                     prepared.quantity(),
+                    prepared.orderItem().getUnitCost(),
                     savedReceipt.getId(),
                     movementNotes,
                     userId

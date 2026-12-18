@@ -169,7 +169,8 @@ public class CustomerService {
                 customer.isActive(),
                 customer.getCreatedBy(),
                 customer.getCreatedAt(),
-                customer.getUpdatedAt()
+                customer.getUpdatedAt(),
+                customer.getPaymentTermsDays()
         );
     }
 }

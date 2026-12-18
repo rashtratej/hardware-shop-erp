@@ -1,0 +1,59 @@
+package com.hardwarestore.erp.salesreturn.dto;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+public record CreditNoteResponse(
+        UUID id,
+        String creditNoteNumber,
+        String financialYear,
+        UUID salesReturnId,
+        String salesReturnNumber,
+        UUID invoiceId,
+        String invoiceNumber,
+        UUID customerId,
+        String customerName,
+        String status,
+        LocalDate issueDate,
+        Instant issuedAt,
+        String sellerNameSnapshot,
+        String sellerGstinSnapshot,
+        String sellerAddressSnapshot,
+        String sellerStateCodeSnapshot,
+        String customerNameSnapshot,
+        String customerGstinSnapshot,
+        String customerAddressSnapshot,
+        String placeOfSupplyStateCode,
+        BigDecimal subtotal,
+        BigDecimal discountTotal,
+        BigDecimal taxableTotal,
+        BigDecimal cgstTotal,
+        BigDecimal sgstTotal,
+        BigDecimal igstTotal,
+        BigDecimal grandTotal,
+        String reason,
+        CreditNoteBalanceResponse balance,
+        List<CreditNoteLineResponse> lines
+) {
+    public record CreditNoteLineResponse(
+            UUID id,
+            UUID invoiceLineId,
+            UUID productId,
+            String sku,
+            String productName,
+            String hsnCode,
+            String uomCode,
+            BigDecimal quantity,
+            BigDecimal unitSalePrice,
+            BigDecimal discountAmount,
+            BigDecimal taxableValue,
+            BigDecimal gstRate,
+            BigDecimal cgstAmount,
+            BigDecimal sgstAmount,
+            BigDecimal igstAmount,
+            BigDecimal lineTotal
+    ) {}
+}

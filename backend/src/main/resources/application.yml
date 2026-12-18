@@ -40,3 +40,9 @@ app:
       email: ${ERP_BOOTSTRAP_ADMIN_EMAIL:}
       display-name: ${ERP_BOOTSTRAP_ADMIN_DISPLAY_NAME:}
       password: ${ERP_BOOTSTRAP_ADMIN_PASSWORD:}
+erp:
+  seller:
+    name: ${ERP_SELLER_NAME:}
+    address: ${ERP_SELLER_ADDRESS:}
+    state-code: ${ERP_SELLER_STATE_CODE:}
+    gstin: ${ERP_SELLER_GSTIN:}

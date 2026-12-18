@@ -32,6 +32,7 @@ public record CustomerResponse(
         boolean active,
         UUID createdBy,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        int paymentTermsDays
 ) {
 }

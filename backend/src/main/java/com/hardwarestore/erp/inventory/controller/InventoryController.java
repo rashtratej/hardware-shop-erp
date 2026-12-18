@@ -1,6 +1,7 @@
 package com.hardwarestore.erp.inventory.controller;
 
 import com.hardwarestore.erp.common.api.ApiResponse;
+import com.hardwarestore.erp.common.api.PageResponse;
 import com.hardwarestore.erp.inventory.dto.*;
 import com.hardwarestore.erp.inventory.service.InventoryService;
 
@@ -9,6 +10,7 @@ import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -93,7 +95,7 @@ public class InventoryController {
 
     @GetMapping("/{productId}/movements")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
-    public ResponseEntity<ApiResponse<Page<StockMovementResponse>>> getMovements(
+    public ResponseEntity<ApiResponse<PageResponse<StockMovementResponse>>> getMovements(
             @PathVariable UUID productId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
@@ -109,7 +111,61 @@ public class InventoryController {
         return ResponseEntity.ok(
                 ApiResponse.success(
                         "Stock movements retrieved successfully",
-                        inventoryService.getMovements(productId, pageable)
+                        PageResponse.from(
+                                inventoryService.getMovements(productId, pageable)
+                        )
+                )
+        );
+    }
+
+    @GetMapping
+    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
+    public ResponseEntity<ApiResponse<PageResponse<InventoryResponse>>> getInventoryPage(
+            @RequestParam(required = false) String search,
+            @RequestParam(defaultValue = "false") boolean lowStock,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        if (page < 0 || size < 1 || size > 100) {
+            throw new IllegalArgumentException(
+                    "Invalid pagination parameters"
+            );
+        }
+
+        Pageable pageable = PageRequest.of(
+                page,
+                size,
+                Sort.by(Sort.Direction.ASC, "name")
+        );
+
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        "Inventory retrieved successfully",
+                        PageResponse.from(
+                                inventoryService.getInventoryPage(
+                                        search,
+                                        lowStock,
+                                        pageable
+                                )
+                        )
+                )
+        );
+    }
+
+    @PostMapping("/opening-cost")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<OpeningCostInitializationResponse>>
+    initializeOpeningCost(
+            @Valid @RequestBody OpeningCostInitializationRequest request,
+            Authentication authentication
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(
+                ApiResponse.success(
+                        "Opening cost initialized and audited",
+                        inventoryService.initializeOpeningCost(
+                                request,
+                                authentication.getName()
+                        )
                 )
         );
     }

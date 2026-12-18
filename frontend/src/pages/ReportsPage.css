@@ -1,0 +1,316 @@
+.reports-page {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.reports-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.reports-refresh-button {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+  color: #47536a;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reports-refresh-button:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.reports-refresh-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.reports-spinning {
+  animation: reports-spin 1s linear infinite;
+}
+
+@keyframes reports-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.reports-alert {
+  padding: 12px 15px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+.reports-alert.error {
+  border: 1px solid #f0caca;
+  color: #a22d2d;
+  background: #fff2f2;
+}
+
+.reports-state,
+.reports-empty {
+  padding: 35px 20px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  background: #fff;
+  font-size: 14px;
+  text-align: center;
+}
+
+.reports-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.reports-summary-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: #fff;
+}
+
+.reports-summary-card span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reports-summary-card strong {
+  color: var(--text);
+  font-family: Manrope, sans-serif;
+  font-size: 21px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+}
+
+.reports-summary-card.emphasis {
+  border-color: #d8e0ff;
+  background: #f2f5ff;
+}
+
+.reports-summary-card.emphasis strong {
+  color: var(--primary);
+}
+
+.reports-panel {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: #fff;
+}
+
+.reports-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 22px;
+  border-bottom: 1px solid var(--border);
+  color: var(--primary);
+}
+
+.reports-panel-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-family: Manrope, sans-serif;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.reports-panel-heading p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.reports-table-scroll {
+  overflow-x: auto;
+}
+
+.reports-table {
+  width: 100%;
+  border-collapse: collapse;
+  white-space: nowrap;
+}
+
+.reports-table th,
+.reports-table td {
+  padding: 14px 16px;
+  border-bottom: 1px solid #edf0f5;
+  font-size: 12px;
+}
+
+.reports-table thead th {
+  color: #7b8699;
+  background: #f8f9fc;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.reports-table .numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.reports-table tbody tr:hover {
+  background: #fafbff;
+}
+
+.reports-supplier-name {
+  color: #344057;
+  font-weight: 600;
+}
+
+.reports-overdue {
+  color: #b54747;
+}
+
+.reports-total {
+  color: #172033;
+  font-weight: 700;
+}
+
+.reports-table tfoot th {
+  border-top: 1px solid #dfe4ed;
+  border-bottom: 0;
+  color: #172033;
+  background: #f8f9fc;
+  font-weight: 800;
+}
+
+.reports-footnote {
+  margin: -8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 900px) {
+  .reports-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .reports-heading {
+    flex-direction: column;
+  }
+
+  .reports-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .reports-summary-card {
+    padding: 16px;
+  }
+}
+/* Overdue bills summary */
+.reports-overdue-summary {
+  padding: 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+}
+
+/* Payment summary date filters */
+.reports-date-filter {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+}
+
+.reports-date-filter label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 150px;
+}
+
+.reports-date-filter label span {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.reports-date-filter input {
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  color: var(--text);
+  background: #fff;
+  font: inherit;
+  font-size: 13px;
+}
+
+.reports-date-filter input:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+@media (max-width: 560px) {
+  .reports-overdue-summary {
+    grid-template-columns: 1fr;
+  }
+
+  .reports-date-filter {
+    align-items: stretch;
+    flex-direction: column;
+    padding: 16px;
+  }
+
+  .reports-date-filter label {
+    min-width: 0;
+  }
+}
+.reports-ar-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.reports-section-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.reports-section-heading h2 {
+  margin: 0;
+  color: var(--text);
+  font-family: Manrope, sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.reports-section-heading .page-description {
+  margin-top: 6px;
+}
+
+@media (max-width: 560px) {
+  .reports-section-heading {
+    flex-direction: column;
+  }
+}

@@ -6,6 +6,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.AssertTrue;
+
+import java.util.List;
 
 public record CustomerRequest(
 
@@ -76,6 +79,13 @@ public record CustomerRequest(
         String shippingPostalCode,
 
         @Size(max = 500)
-        String notes
+        String notes,
+
+        Integer paymentTermsDays
 ) {
+    @AssertTrue(message = "Payment terms must be 0, 7, 15, 30, 45, or 60 days")
+    public boolean isPaymentTermsDaysValid() {
+        return paymentTermsDays == null
+                || List.of(0, 7, 15, 30, 45, 60).contains(paymentTermsDays);
+    }
 }

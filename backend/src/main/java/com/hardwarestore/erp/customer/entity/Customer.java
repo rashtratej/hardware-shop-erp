@@ -75,6 +75,9 @@ public class Customer {
     @Column(length = 500)
     private String notes;
 
+    @Column(name = "payment_terms_days", nullable = false)
+    private int paymentTermsDays = 0;
+
     @Column(nullable = false)
     private boolean active;
 
@@ -128,6 +131,10 @@ public class Customer {
         this.shippingPostalCode = normalize(request.shippingPostalCode());
 
         this.notes = normalize(request.notes());
+
+        if (request.paymentTermsDays() != null) {
+            this.paymentTermsDays = request.paymentTermsDays();
+        }
     }
 
     private String normalize(String value) {
@@ -179,6 +186,7 @@ public class Customer {
 
     public String getNotes() { return notes; }
     public boolean isActive() { return active; }
+    public int getPaymentTermsDays() { return paymentTermsDays; }
     public UUID getCreatedBy() { return createdBy; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }

@@ -26,6 +26,9 @@ public class StockMovement {
     @Column(name = "quantity_change", nullable = false, precision = 14, scale = 3)
     private BigDecimal quantityChange;
 
+    @Column(name = "unit_cost", precision = 14, scale = 4)
+    private BigDecimal unitCost;
+
     @Column(name = "reference_type", length = 40)
     private String referenceType;
 
@@ -50,7 +53,8 @@ public class StockMovement {
             String referenceType,
             UUID referenceId,
             String notes,
-            UUID createdBy
+            UUID createdBy,
+            BigDecimal unitCost
     ) {
         StockMovement movement = new StockMovement();
         movement.product = product;
@@ -60,6 +64,7 @@ public class StockMovement {
         movement.referenceId = referenceId;
         movement.notes = notes;
         movement.createdBy = createdBy;
+        movement.unitCost = unitCost;
         return movement;
     }
 
@@ -67,6 +72,7 @@ public class StockMovement {
     public Product getProduct() { return product; }
     public String getMovementType() { return movementType; }
     public BigDecimal getQuantityChange() { return quantityChange; }
+    public BigDecimal getUnitCost() { return unitCost; }
     public String getReferenceType() { return referenceType; }
     public UUID getReferenceId() { return referenceId; }
     public String getNotes() { return notes; }

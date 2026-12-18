@@ -1,0 +1,86 @@
+.supplier-bills-page {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    padding: 24px;
+    color: var(--text);
+}
+.supplier-bills-header, .sb-modal-header, .sb-pagination, .sb-modal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+.supplier-bills-header h1, .sb-modal-header h2 { margin: 0; }
+.supplier-bills-header p, .sb-modal-header p { margin: 6px 0 0; color: var(--muted); }
+.sb-button {
+    padding: 9px 13px;
+    border: 1px solid var(--primary);
+    border-radius: 7px;
+    background: var(--primary);
+    color: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.sb-button.secondary { background: var(--surface); color: var(--text); border-color: var(--border); }
+.sb-button.danger { background: #a62e2e; border-color: #a62e2e; }
+.sb-button:disabled { opacity: .5; cursor: not-allowed; }
+.sb-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.sb-filters label, .sb-form label, .sb-payment-form label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 13px;
+}
+.sb-filters select, .sb-form input, .sb-form select, .sb-form textarea,
+.sb-payment-form input, .sb-payment-form select {
+    min-width: 160px;
+    padding: 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+}
+.sb-form textarea { resize: vertical; }
+.sb-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; }
+.sb-table { width: 100%; border-collapse: collapse; background: var(--surface); }
+.sb-table th, .sb-table td { padding: 11px 13px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.sb-table th { background: var(--surface-secondary); color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; }
+.sb-table tbody tr:last-child td { border-bottom: 0; }
+.sb-empty { padding: 25px !important; color: var(--muted); text-align: center !important; }
+.sb-status { display: inline-block; padding: 4px 8px; border-radius: 20px; background: var(--surface-secondary); font-size: 11px; font-weight: 600; }
+.sb-status.issued { color: #176b3b; }
+.sb-status.void { color: #9b2525; }
+.sb-pagination { color: var(--muted); font-size: 13px; }
+.sb-pagination > div { display: flex; gap: 8px; }
+.sb-error { padding: 11px 13px; border: 1px solid #e7a5a5; border-radius: 8px; background: #fff1f1; color: #9b2525; }
+.sb-overlay { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgb(0 0 0 / 45%); }
+.sb-modal { display: flex; flex-direction: column; gap: 18px; width: min(680px, 100%); max-height: 90vh; overflow: auto; padding: 22px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgb(0 0 0 / 20%); }
+.sb-modal-wide { width: min(1100px, 100%); }
+.sb-close { width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 22px; cursor: pointer; }
+.sb-form { display: flex; flex-direction: column; gap: 16px; }
+.sb-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
+.sb-lines-table input { width: 95px; min-width: 0; padding: 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); }
+.sb-subtext { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.sb-totals { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 20px; padding: 12px 0; border-top: 1px solid var(--border); }
+.sb-totals span { display: flex; gap: 8px; }
+.sb-detail-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.sb-detail-summary > div { display: flex; flex-direction: column; gap: 5px; }
+.sb-detail-summary span { color: var(--muted); font-size: 12px; }
+.sb-detail-summary strong { overflow-wrap: anywhere; }
+.sb-notes { padding: 12px; border-radius: 8px; background: var(--surface-secondary); white-space: pre-wrap; }
+.sb-section-title { margin: 4px 0 -6px; }
+.sb-detail-actions { justify-content: flex-start; }
+.sb-payment-form { display: flex; flex-direction: column; gap: 14px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
+.sb-payment-form h3 { margin: 0; }
+@media (max-width: 760px) {
+    .supplier-bills-page { padding: 14px; }
+    .supplier-bills-header { align-items: flex-start; flex-direction: column; }
+    .sb-form-grid, .sb-detail-summary { grid-template-columns: 1fr; }
+    .sb-modal { padding: 15px; }
+    .sb-overlay { padding: 8px; }
+}
