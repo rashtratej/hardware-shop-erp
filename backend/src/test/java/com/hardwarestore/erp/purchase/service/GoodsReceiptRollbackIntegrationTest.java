@@ -60,10 +60,8 @@ class GoodsReceiptRollbackIntegrationTest {
 
         doThrow(new IllegalStateException("Simulated inventory posting failure"))
                 .when(inventoryService)
-                .receivePurchaseGoods(
-                        any(UUID.class),
-                        any(BigDecimal.class),
-                        any(BigDecimal.class),
+                .receivePurchaseGoodsAllocations(
+                        anyList(),
                         any(UUID.class),
                         anyString(),
                         anyString()
@@ -75,7 +73,8 @@ class GoodsReceiptRollbackIntegrationTest {
                 "Rollback integration test",
                 List.of(new GoodsReceiptItemRequest(
                         fixture.purchaseOrderItemId(),
-                        new BigDecimal("2")
+                        new BigDecimal("2"),
+                        null
                 ))
         );
 
@@ -89,10 +88,8 @@ class GoodsReceiptRollbackIntegrationTest {
         );
 
         verify(inventoryService, times(1))
-                .receivePurchaseGoods(
-                        any(UUID.class),
-                        any(BigDecimal.class),
-                        any(BigDecimal.class),
+                .receivePurchaseGoodsAllocations(
+                        anyList(),
                         any(UUID.class),
                         anyString(),
                         anyString()

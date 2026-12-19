@@ -1,7 +1,7 @@
-
 package com.hardwarestore.erp.purchase.dto;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 public record GoodsReceiptItemResponse(
@@ -11,5 +11,6 @@ public record GoodsReceiptItemResponse(
         String sku,
         String productName,
         String uomCode,
-        BigDecimal receivedQuantity
+        BigDecimal receivedQuantity,
+        List<GoodsReceiptWarehouseAllocationResponse> allocations
 ) {}

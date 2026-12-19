@@ -39,7 +39,10 @@ public class GlobalExceptionHandler {
     ) {
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
-                .body(ApiResponse.failure(exception.getMessage(), Map.of()));
+                .body(ApiResponse.failure(
+                        exception.getMessage(),
+                        exception.getErrors()
+                ));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
@@ -49,8 +52,11 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .status(HttpStatus.CONFLICT)
                 .body(ApiResponse.failure(
-                        "Request conflicts with existing data",
-                        Map.of()
+                        "Unable to save this entry. Possible causes include a duplicate value, a linked record restriction, or a conflicting database entry. Check the entered values and related records.",
+                        Map.of(
+                                "request",
+                                "Verify unique fields and ensure related records are not being used by another operation."
+                        )
                 ));
     }
 
@@ -97,8 +103,11 @@ public class GlobalExceptionHandler {
         return ResponseEntity
                 .badRequest()
                 .body(ApiResponse.failure(
-                        "Invalid or malformed request body",
-                        Map.of()
+                        "The request body is invalid. Check field names, data types, and date or number formats.",
+                        Map.of(
+                                "request",
+                                "One or more values could not be read. Verify the JSON structure and expected field formats."
+                        )
                 ));
     }
 

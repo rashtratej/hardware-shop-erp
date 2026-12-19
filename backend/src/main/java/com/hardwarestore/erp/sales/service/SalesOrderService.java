@@ -8,8 +8,13 @@ import com.hardwarestore.erp.common.exception.ResourceConflictException;
 import com.hardwarestore.erp.common.exception.ResourceNotFoundException;
 import com.hardwarestore.erp.customer.entity.Customer;
 import com.hardwarestore.erp.customer.repository.CustomerRepository;
-import com.hardwarestore.erp.inventory.dto.StockOutRequest;
+import com.hardwarestore.erp.inventory.dto.SalesDispatchAllocation;
+import com.hardwarestore.erp.inventory.dto.SalesDispatchCost;
 import com.hardwarestore.erp.inventory.service.InventoryService;
+import com.hardwarestore.erp.sales.entity.SalesOrderItemDispatchAllocation;
+import com.hardwarestore.erp.sales.repository.SalesOrderItemDispatchAllocationRepository;
+import com.hardwarestore.erp.warehouse.entity.Warehouse;
+import com.hardwarestore.erp.warehouse.repository.WarehouseRepository;
 import com.hardwarestore.erp.sales.dto.*;
 import com.hardwarestore.erp.sales.entity.SalesOrder;
 import com.hardwarestore.erp.sales.entity.SalesOrderItem;
@@ -38,6 +43,8 @@ public class SalesOrderService {
     private final ProductRepository productRepository;
     private final AppUserRepository appUserRepository;
     private final InventoryService inventoryService;
+    private final WarehouseRepository warehouseRepository;
+    private final SalesOrderItemDispatchAllocationRepository dispatchAllocationRepository;
 
     public SalesOrderService(
             SalesOrderRepository orderRepository,
@@ -45,7 +52,9 @@ public class SalesOrderService {
             CustomerRepository customerRepository,
             ProductRepository productRepository,
             AppUserRepository appUserRepository,
-            InventoryService inventoryService
+            InventoryService inventoryService,
+            WarehouseRepository warehouseRepository,
+            SalesOrderItemDispatchAllocationRepository dispatchAllocationRepository
     ) {
         this.orderRepository = orderRepository;
         this.itemRepository = itemRepository;
@@ -53,6 +62,8 @@ public class SalesOrderService {
         this.productRepository = productRepository;
         this.appUserRepository = appUserRepository;
         this.inventoryService = inventoryService;
+        this.warehouseRepository = warehouseRepository;
+        this.dispatchAllocationRepository = dispatchAllocationRepository;
     }
 
     @Transactional
@@ -100,6 +111,17 @@ public class SalesOrderService {
             throw new ResourceConflictException(exception.getMessage());
         }
 
+        List<UUID> oldItemIds = itemRepository
+                .findBySalesOrderIdOrderByLineNumber(orderId)
+                .stream()
+                .map(SalesOrderItem::getId)
+                .toList();
+
+        if (!oldItemIds.isEmpty()) {
+            dispatchAllocationRepository.deleteBySalesOrderItemIdIn(oldItemIds);
+            dispatchAllocationRepository.flush();
+        }
+
         itemRepository.deleteBySalesOrderId(orderId);
         itemRepository.flush();
 
@@ -141,25 +163,96 @@ public class SalesOrderService {
             );
         }
 
-        List<SalesOrderItem> orderedItems = new ArrayList<>(items);
-        orderedItems.sort(Comparator.comparing(
-                item -> item.getProduct().getId()
-        ));
+        List<UUID> itemIds = items.stream()
+                .map(SalesOrderItem::getId)
+                .toList();
 
-        for (SalesOrderItem item : orderedItems) {
-            BigDecimal unitCost = inventoryService.stockOutWithCost(
-                    new StockOutRequest(
-                            item.getProduct().getId(),
-                            item.getQuantity(),
-                            "SALES_ORDER",
-                            order.getId(),
-                            "Sales order " + order.getOrderNumber()
-                    ),
-                    userId
+        List<SalesOrderItemDispatchAllocation> allocations =
+                dispatchAllocationRepository
+                        .findBySalesOrderItemIdInOrderBySalesOrderItemIdAscWarehouseCodeAsc(
+                                itemIds
+                        );
+
+        if (allocations.isEmpty()) {
+            throw new ResourceConflictException(
+                    "Sales order has no warehouse allocations. Update the draft and allocate its items."
+            );
+        }
+
+        List<SalesDispatchAllocation> dispatchRequests = allocations.stream()
+                .map(allocation -> new SalesDispatchAllocation(
+                        allocation.getSalesOrderItem().getProduct().getId(),
+                        allocation.getWarehouse().getId(),
+                        allocation.getDispatchedQuantity()
+                ))
+                .toList();
+
+        List<SalesDispatchCost> dispatchCosts =
+                inventoryService.dispatchSalesOrderAllocations(
+                        dispatchRequests,
+                        order.getId(),
+                        "Sales order " + order.getOrderNumber(),
+                        userId
+                );
+
+        Map<String, SalesDispatchCost> costByProductWarehouse =
+                new HashMap<>();
+
+        for (SalesDispatchCost cost : dispatchCosts) {
+            costByProductWarehouse.put(
+                    costKey(cost.productId(), cost.warehouseId()),
+                    cost
+            );
+        }
+
+        Map<UUID, BigDecimal> totalCostByItem = new HashMap<>();
+
+        for (SalesOrderItemDispatchAllocation allocation : allocations) {
+            UUID itemId = allocation.getSalesOrderItem().getId();
+            UUID productId = allocation.getSalesOrderItem().getProduct().getId();
+            UUID warehouseId = allocation.getWarehouse().getId();
+
+            SalesDispatchCost cost = costByProductWarehouse.get(
+                    costKey(productId, warehouseId)
             );
 
-            item.captureUnitCost(unitCost);
+            if (cost == null) {
+                throw new IllegalStateException(
+                        "Dispatch cost result is missing for product "
+                                + productId + " and warehouse " + warehouseId
+                );
+            }
+
+            allocation.captureCost(cost.unitCost());
+
+            totalCostByItem.merge(
+                    itemId,
+                    allocation.getLineCostSnapshot(),
+                    BigDecimal::add
+            );
         }
+
+        for (SalesOrderItem item : items) {
+            BigDecimal totalCost = totalCostByItem.get(item.getId());
+
+            if (totalCost == null) {
+                throw new ResourceConflictException(
+                        "No dispatch cost was captured for sales order line "
+                                + item.getLineNumber()
+                );
+            }
+
+            BigDecimal aggregateUnitCost = totalCost.divide(
+                    item.getQuantity(),
+                    4,
+                    RoundingMode.HALF_UP
+            );
+
+            item.captureUnitCost(aggregateUnitCost);
+        }
+
+        dispatchAllocationRepository.saveAllAndFlush(allocations);
+        itemRepository.flush();
 
         try {
             order.confirm();
@@ -193,6 +286,8 @@ public class SalesOrderService {
     ) {
         Set<UUID> productIds = new HashSet<>();
         List<SalesOrderItem> items = new ArrayList<>();
+        Map<UUID, List<SalesOrderWarehouseAllocationRequest>> allocationsByProduct =
+                new HashMap<>();
 
         BigDecimal subtotal = BigDecimal.ZERO.setScale(2);
         BigDecimal taxTotal = BigDecimal.ZERO.setScale(2);
@@ -240,6 +335,88 @@ public class SalesOrderService {
 
             BigDecimal lineTotal = taxableValue.add(taxAmount);
 
+            List<SalesOrderWarehouseAllocationRequest> requestedAllocations =
+                    request.allocations();
+
+            if (requestedAllocations == null) {
+                Warehouse main = warehouseRepository
+                        .findByCodeAndActiveTrue("MAIN")
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Active MAIN warehouse not found"
+                        ));
+
+                requestedAllocations = List.of(
+                        new SalesOrderWarehouseAllocationRequest(
+                                main.getId(),
+                                quantity
+                        )
+                );
+            }
+
+            if (requestedAllocations.isEmpty()) {
+                throw new ResourceConflictException(
+                        "Sales order line " + lineNumber
+                                + " must have at least one warehouse allocation"
+                );
+            }
+
+            Set<UUID> warehouseIds = new HashSet<>();
+            BigDecimal allocatedTotal = BigDecimal.ZERO;
+
+            for (SalesOrderWarehouseAllocationRequest allocation : requestedAllocations) {
+                if (allocation == null
+                        || allocation.warehouseId() == null
+                        || allocation.quantity() == null) {
+                    throw new ResourceConflictException(
+                            "Every warehouse allocation must specify a warehouse and quantity"
+                    );
+                }
+
+                if (!warehouseIds.add(allocation.warehouseId())) {
+                    throw new ResourceConflictException(
+                            "Duplicate warehouse allocation on sales order line "
+                                    + lineNumber
+                    );
+                }
+
+                Warehouse warehouse = warehouseRepository
+                        .findById(allocation.warehouseId())
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Warehouse not found: " + allocation.warehouseId()
+                        ));
+
+                if (!warehouse.isActive()) {
+                    throw new ResourceConflictException(
+                            "Warehouse " + warehouse.getCode()
+                                    + " is inactive. Activate it before allocating sales."
+                    );
+                }
+
+                BigDecimal allocatedQuantity = normalizeQuantity(
+                        allocation.quantity(),
+                        product
+                );
+
+                if (allocatedQuantity.signum() <= 0) {
+                    throw new ResourceConflictException(
+                            "Allocation quantity must be greater than zero for "
+                                    + product.getSku()
+                    );
+                }
+
+                allocatedTotal = allocatedTotal.add(allocatedQuantity);
+            }
+
+            if (allocatedTotal.compareTo(quantity) != 0) {
+                throw new ResourceConflictException(
+                        "Warehouse allocations for " + product.getSku()
+                                + " total " + allocatedTotal.toPlainString()
+                                + " but the sales order line quantity is "
+                                + quantity.toPlainString()
+                                + ". Adjust the allocations so they equal the line quantity."
+                );
+            }
+
             items.add(SalesOrderItem.create(
                     order,
                     product,
@@ -252,11 +429,42 @@ public class SalesOrderService {
                     lineTotal
             ));
 
+            allocationsByProduct.put(product.getId(), requestedAllocations);
+
             subtotal = subtotal.add(taxableValue);
             taxTotal = taxTotal.add(taxAmount);
         }
 
-        itemRepository.saveAll(items);
+        itemRepository.saveAllAndFlush(items);
+
+        List<SalesOrderItemDispatchAllocation> allocationEntities =
+                new ArrayList<>();
+
+        for (SalesOrderItem item : items) {
+            List<SalesOrderWarehouseAllocationRequest> requested =
+                    allocationsByProduct.get(item.getProduct().getId());
+
+            for (SalesOrderWarehouseAllocationRequest allocation : requested) {
+                Warehouse warehouse = warehouseRepository
+                        .findById(allocation.warehouseId())
+                        .orElseThrow(() -> new ResourceNotFoundException(
+                                "Warehouse not found: " + allocation.warehouseId()
+                        ));
+
+                allocationEntities.add(
+                        SalesOrderItemDispatchAllocation.create(
+                                item,
+                                warehouse,
+                                normalizeQuantity(
+                                        allocation.quantity(),
+                                        item.getProduct()
+                                )
+                        )
+                );
+            }
+        }
+
+        dispatchAllocationRepository.saveAllAndFlush(allocationEntities);
 
         order.updateTotals(
                 subtotal.setScale(2, RoundingMode.HALF_UP),
@@ -266,6 +474,7 @@ public class SalesOrderService {
 
         orderRepository.flush();
         itemRepository.flush();
+        dispatchAllocationRepository.flush();
     }
 
     private BigDecimal normalizeQuantity(
@@ -343,27 +552,69 @@ public class SalesOrderService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    private String costKey(UUID productId, UUID warehouseId) {
+        return productId + ":" + warehouseId;
+    }
+
     private SalesOrderResponse toResponse(SalesOrder order) {
-        List<SalesOrderItemResponse> items =
+        List<SalesOrderItem> orderItems =
                 itemRepository.findBySalesOrderIdOrderByLineNumber(
                         order.getId()
-                ).stream()
-                        .map(item -> new SalesOrderItemResponse(
+                );
+
+        List<UUID> itemIds = orderItems.stream()
+                .map(SalesOrderItem::getId)
+                .toList();
+
+        Map<UUID, List<SalesOrderItemDispatchAllocation>> allocationsByItem =
+                new HashMap<>();
+
+        if (!itemIds.isEmpty()) {
+            dispatchAllocationRepository
+                    .findBySalesOrderItemIdInOrderBySalesOrderItemIdAscWarehouseCodeAsc(
+                            itemIds
+                    )
+                    .forEach(allocation -> allocationsByItem
+                            .computeIfAbsent(
+                                    allocation.getSalesOrderItem().getId(),
+                                    ignored -> new ArrayList<>()
+                            )
+                            .add(allocation));
+        }
+
+        List<SalesOrderItemResponse> items = orderItems.stream()
+                .map(item -> new SalesOrderItemResponse(
+                        item.getId(),
+                        item.getProduct().getId(),
+                        item.getSkuSnapshot(),
+                        item.getProductNameSnapshot(),
+                        item.getHsnCodeSnapshot(),
+                        item.getUomCodeSnapshot(),
+                        item.getLineNumber(),
+                        item.getQuantity(),
+                        item.getUnitSalePrice(),
+                        item.getGstRate(),
+                        item.getTaxableValue(),
+                        item.getTaxAmount(),
+                        item.getLineTotal(),
+                        allocationsByItem.getOrDefault(
                                 item.getId(),
-                                item.getProduct().getId(),
-                                item.getSkuSnapshot(),
-                                item.getProductNameSnapshot(),
-                                item.getHsnCodeSnapshot(),
-                                item.getUomCodeSnapshot(),
-                                item.getLineNumber(),
-                                item.getQuantity(),
-                                item.getUnitSalePrice(),
-                                item.getGstRate(),
-                                item.getTaxableValue(),
-                                item.getTaxAmount(),
-                                item.getLineTotal()
-                        ))
-                        .toList();
+                                List.of()
+                        ).stream()
+                                .map(allocation ->
+                                        new SalesOrderWarehouseAllocationResponse(
+                                                allocation.getId(),
+                                                allocation.getWarehouse().getId(),
+                                                allocation.getWarehouse().getCode(),
+                                                allocation.getWarehouse().getName(),
+                                                allocation.getDispatchedQuantity(),
+                                                allocation.getUnitCostSnapshot(),
+                                                allocation.getLineCostSnapshot()
+                                        )
+                                )
+                                .toList()
+                ))
+                .toList();
 
         return new SalesOrderResponse(
                 order.getId(),

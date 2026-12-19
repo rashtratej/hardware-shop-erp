@@ -19,6 +19,7 @@ import {
   Store,
   Users,
   Wallet,
+  Warehouse,
 } from 'lucide-react'
 import { useAuth } from './auth/AuthContext'
 import LoginPage from './pages/LoginPage'
@@ -32,11 +33,14 @@ import './App.css'
 import ReportsPage from './pages/ReportsPage'
 import SuppliersPage from './pages/SuppliersPage'
 import SupplierBillsPage from './pages/SupplierBillsPage'
+import PurchasingPage from './pages/PurchasingPage'
+import WarehousesPage from './pages/WarehousesPage'
 
 const navigation = [
   { label: 'Dashboard', path: '/', icon: LayoutDashboard },
   { label: 'Products', path: '/products', icon: Package },
   { label: 'Inventory', path: '/inventory', icon: Boxes },
+  { label: 'Warehouses', path: '/warehouses', icon: Warehouse },
   { label: 'Sales Orders', path: '/sales', icon: ShoppingCart },
   { label: 'Purchasing', path: '/purchasing', icon: ClipboardList },
   { label: 'Invoices', path: '/invoices', icon: FileText },
@@ -221,12 +225,16 @@ export default function App() {
               key={item.path}
               path={item.path}
               element={
-                item.path === '/purchasing' || item.path === '/payments' ? (
-                    <SupplierBillsPage />
+                item.path === '/purchasing' ? (
+                  <PurchasingPage />
+                ) : item.path === '/payments' ? (
+                  <SupplierBillsPage />
                 ) : item.path === '/products' ? (
                     <ProductsPage />
                 ) : item.path === '/inventory' ? (
                   <InventoryPage />
+                ) : item.path === '/warehouses' ? (
+                  <WarehousesPage />
                 ) : item.path === '/sales' ? (
                   <SalesOrdersPage />
                 ) : item.path === '/invoices' ? (

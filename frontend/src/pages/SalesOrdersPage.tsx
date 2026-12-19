@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { AxiosError } from 'axios'
 import {
   AlertCircle,
   Check,
@@ -15,6 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../api/client'
+import { getApiErrorMessage as getErrorMessage } from '../api/errors'
 import type { ApiResponse } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import './SalesOrdersPage.css'
@@ -38,6 +38,28 @@ interface Product {
   active: boolean
 }
 
+interface Warehouse {
+  id: string
+  code: string
+  name: string
+  active: boolean
+}
+
+interface OrderAllocation {
+  id: string
+  warehouseId: string
+  warehouseCode: string
+  warehouseName: string
+  dispatchedQuantity: number
+  unitCostSnapshot: number | null
+  lineCostSnapshot: number | null
+}
+
+interface AllocationForm {
+  warehouseId: string
+  quantity: string
+}
+
 interface OrderItem {
   id: string
   productId: string
@@ -52,6 +74,7 @@ interface OrderItem {
   taxableValue: number
   taxAmount: number
   lineTotal: number
+  allocations: OrderAllocation[]
 }
 
 interface SalesOrder {
@@ -87,6 +110,7 @@ interface OrderLineForm {
   productId: string
   quantity: string
   unitSalePrice: string
+  allocations: AllocationForm[]
 }
 
 interface OrderForm {
@@ -108,6 +132,7 @@ const emptyLine = (): OrderLineForm => ({
   productId: '',
   quantity: '1',
   unitSalePrice: '',
+  allocations: [],
 })
 
 const emptyForm = (): OrderForm => ({
@@ -124,23 +149,7 @@ const currency = (value: number) =>
     maximumFractionDigits: 2,
   }).format(value || 0)
 
-const getErrorMessage = (error: unknown): string => {
-  if (error instanceof AxiosError) {
-    const data = error.response?.data as
-      | { message?: string; errors?: Record<string, string> }
-      | undefined
 
-    if (data?.errors && Object.keys(data.errors).length > 0) {
-      return Object.values(data.errors).join(' ')
-    }
-
-    return data?.message || error.message || 'Request failed.'
-  }
-
-  return error instanceof Error
-    ? error.message
-    : 'An unexpected error occurred.'
-}
 
 const statusLabel = (status: OrderStatus) =>
   status.charAt(0) + status.slice(1).toLowerCase()
@@ -159,6 +168,7 @@ export default function SalesOrdersPage() {
 
   const [customers, setCustomers] = useState<Customer[]>([])
   const [products, setProducts] = useState<Product[]>([])
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([])
   const [lookupsLoading, setLookupsLoading] = useState(false)
 
   const [formOpen, setFormOpen] = useState(false)
@@ -200,23 +210,28 @@ export default function SalesOrdersPage() {
     setLookupsLoading(true)
 
     try {
-      const [customerResponse, productResponse] = await Promise.all([
-        api.get<ApiResponse<Page<Customer>>>('/customers', {
-          params: { page: 0, size: 100, active: true },
-        }),
-        api.get<ApiResponse<{ content: Product[] }>>('/products', {
-          params: {
-            page: 0,
-            size: 100,
-            active: true,
-            sortBy: 'name',
-            direction: 'asc',
-          },
-        }),
-      ])
+      const [customerResponse, productResponse, warehouseResponse] =
+        await Promise.all([
+          api.get<ApiResponse<Page<Customer>>>('/customers', {
+            params: { page: 0, size: 100, active: true },
+          }),
+          api.get<ApiResponse<{ content: Product[] }>>('/products', {
+            params: {
+              page: 0,
+              size: 100,
+              active: true,
+              sortBy: 'name',
+              direction: 'asc',
+            },
+          }),
+          api.get<ApiResponse<Warehouse[]>>('/warehouses', {
+            params: { activeOnly: true },
+          }),
+        ])
 
       setCustomers(customerResponse.data.data.content)
       setProducts(productResponse.data.data.content)
+      setWarehouses(warehouseResponse.data.data)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
@@ -232,9 +247,25 @@ export default function SalesOrdersPage() {
     void Promise.resolve().then(() => loadLookups())
   }, [loadLookups])
 
+  const defaultAllocation = (quantity: string): AllocationForm[] => {
+    const mainWarehouse = warehouses.find(
+      (warehouse) => warehouse.code === 'MAIN',
+    )
+
+    return mainWarehouse
+      ? [{ warehouseId: mainWarehouse.id, quantity }]
+      : []
+  }
+
   const openCreateForm = () => {
     setEditingOrder(null)
-    setForm(emptyForm())
+    setForm({
+      ...emptyForm(),
+      items: [{
+        ...emptyLine(),
+        allocations: defaultAllocation('1'),
+      }],
+    })
     setFormError('')
     setFormOpen(true)
   }
@@ -249,6 +280,11 @@ export default function SalesOrdersPage() {
         productId: item.productId,
         quantity: String(item.quantity),
         unitSalePrice: String(item.unitSalePrice),
+        allocations:
+          item.allocations?.map((allocation) => ({
+            warehouseId: allocation.warehouseId,
+            quantity: String(allocation.dispatchedQuantity),
+          })) ?? defaultAllocation(String(item.quantity)),
       })),
     })
     setFormError('')
@@ -292,15 +328,95 @@ export default function SalesOrdersPage() {
           }
         }
 
+        if (field === 'quantity') {
+          return {
+            ...line,
+            quantity: value,
+            allocations:
+              line.allocations.length === 1
+                ? [{ ...line.allocations[0], quantity: value }]
+                : line.allocations,
+          }
+        }
+
         return { ...line, [field]: value }
       }),
+    }))
+  }
+
+  const updateAllocation = (
+    lineIndex: number,
+    allocationIndex: number,
+    field: keyof AllocationForm,
+    value: string,
+  ) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((line, index) =>
+        index !== lineIndex
+          ? line
+          : {
+              ...line,
+              allocations: line.allocations.map(
+                (allocation, currentAllocationIndex) =>
+                  currentAllocationIndex !== allocationIndex
+                    ? allocation
+                    : { ...allocation, [field]: value },
+              ),
+            },
+      ),
+    }))
+  }
+
+  const addAllocation = (lineIndex: number) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((line, index) =>
+        index !== lineIndex
+          ? line
+          : {
+              ...line,
+              allocations: [
+                ...line.allocations,
+                {
+                  warehouseId: '',
+                  quantity: '',
+                },
+              ],
+            },
+      ),
+    }))
+  }
+
+  const removeAllocation = (
+    lineIndex: number,
+    allocationIndex: number,
+  ) => {
+    setForm((current) => ({
+      ...current,
+      items: current.items.map((line, index) =>
+        index !== lineIndex
+          ? line
+          : {
+              ...line,
+              allocations: line.allocations.filter(
+                (_, currentIndex) => currentIndex !== allocationIndex,
+              ),
+            },
+      ),
     }))
   }
 
   const addLine = () => {
     setForm((current) => ({
       ...current,
-      items: [...current.items, emptyLine()],
+      items: [
+        ...current.items,
+        {
+          ...emptyLine(),
+          allocations: defaultAllocation('1'),
+        },
+      ],
     }))
   }
 
@@ -344,6 +460,53 @@ export default function SalesOrdersPage() {
       return
     }
 
+    for (let index = 0; index < form.items.length; index += 1) {
+      const item = form.items[index]
+      const allocations = item.allocations
+
+      if (allocations.length === 0) {
+        setFormError(`Item ${index + 1}: allocate its quantity to a warehouse.`)
+        return
+      }
+
+      if (
+        allocations.some(
+          (allocation) =>
+            !allocation.warehouseId ||
+            !Number.isFinite(Number(allocation.quantity)) ||
+            Number(allocation.quantity) <= 0,
+        )
+      ) {
+        setFormError(
+          `Item ${index + 1}: select a warehouse and enter a positive allocation quantity.`,
+        )
+        return
+      }
+
+      const warehouseIds = allocations.map(
+        (allocation) => allocation.warehouseId,
+      )
+
+      if (new Set(warehouseIds).size !== warehouseIds.length) {
+        setFormError(
+          `Item ${index + 1}: each warehouse can appear only once. Combine its quantities into one allocation.`,
+        )
+        return
+      }
+
+      const allocatedQuantity = allocations.reduce(
+        (total, allocation) => total + Number(allocation.quantity),
+        0,
+      )
+
+      if (Math.abs(allocatedQuantity - Number(item.quantity)) > 0.000001) {
+        setFormError(
+          `Item ${index + 1}: warehouse allocations total ${allocatedQuantity}, but the order quantity is ${item.quantity}.`,
+        )
+        return
+      }
+    }
+
     setSaving(true)
 
     const payload = {
@@ -354,6 +517,10 @@ export default function SalesOrdersPage() {
         productId: item.productId,
         quantity: Number(item.quantity),
         unitSalePrice: Number(item.unitSalePrice),
+        allocations: item.allocations.map((allocation) => ({
+          warehouseId: allocation.warehouseId,
+          quantity: Number(allocation.quantity),
+        })),
       })),
     }
 
@@ -783,6 +950,98 @@ export default function SalesOrdersPage() {
                         >
                           <X size={16} />
                         </button>
+
+                        <div className="sales-allocation-editor">
+                          <div className="sales-allocation-heading">
+                            <strong>Warehouse allocation</strong>
+                            <button
+                              type="button"
+                              className="secondary-button small"
+                              onClick={() => addAllocation(index)}
+                              disabled={warehouses.length === 0}
+                            >
+                              <Plus size={14} />
+                              Add warehouse
+                            </button>
+                          </div>
+
+                          {line.allocations.map((allocation, allocationIndex) => (
+                            <div
+                              className="sales-allocation-row"
+                              key={`${index}-${allocationIndex}`}
+                            >
+                              <label>
+                                Warehouse
+                                <select
+                                  required
+                                  value={allocation.warehouseId}
+                                  onChange={(event) =>
+                                    updateAllocation(
+                                      index,
+                                      allocationIndex,
+                                      'warehouseId',
+                                      event.target.value,
+                                    )
+                                  }
+                                >
+                                  <option value="">Select warehouse</option>
+                                  {warehouses.map((warehouse) => (
+                                    <option
+                                      key={warehouse.id}
+                                      value={warehouse.id}
+                                      disabled={line.allocations.some(
+                                        (other, otherIndex) =>
+                                          otherIndex !== allocationIndex &&
+                                          other.warehouseId === warehouse.id,
+                                      )}
+                                    >
+                                      {warehouse.code} — {warehouse.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+
+                              <label>
+                                Allocated qty
+                                <input
+                                  required
+                                  type="number"
+                                  min="0.001"
+                                  step="0.001"
+                                  value={allocation.quantity}
+                                  onChange={(event) =>
+                                    updateAllocation(
+                                      index,
+                                      allocationIndex,
+                                      'quantity',
+                                      event.target.value,
+                                    )
+                                  }
+                                />
+                              </label>
+
+                              <button
+                                type="button"
+                                className="icon-button"
+                                title="Remove warehouse allocation"
+                                aria-label={`Remove warehouse allocation ${allocationIndex + 1}`}
+                                onClick={() =>
+                                  removeAllocation(index, allocationIndex)
+                                }
+                              >
+                                <X size={15} />
+                              </button>
+                            </div>
+                          ))}
+
+                          <p className="sales-allocation-total">
+                            Allocated: {line.allocations.reduce(
+                              (total, allocation) =>
+                                total + (Number(allocation.quantity) || 0),
+                              0,
+                            )} / {line.quantity || '0'} {product?.uomCode || ''}
+                          </p>
+                        </div>
                       </div>
                     )
                   })}
@@ -920,6 +1179,26 @@ export default function SalesOrdersPage() {
                           <td>
                             <strong>{item.productName}</strong>
                             <small>{item.sku}</small>
+                            <div className="sales-detail-allocations">
+                              {(item.allocations || []).map((allocation) => (
+                                <div
+                                  className="sales-detail-allocation"
+                                  key={allocation.id}
+                                >
+                                  <span>
+                                    {allocation.warehouseCode} —{' '}
+                                    {allocation.dispatchedQuantity} {item.uomCode}
+                                  </span>
+                                  {allocation.unitCostSnapshot !== null &&
+                                    allocation.unitCostSnapshot !== undefined && (
+                                      <small>
+                                        Cost: {currency(allocation.unitCostSnapshot)}
+                                        {' / unit'}
+                                      </small>
+                                    )}
+                                </div>
+                              ))}
+                            </div>
                           </td>
                           <td className="numeric">
                             {item.quantity} {item.uomCode}

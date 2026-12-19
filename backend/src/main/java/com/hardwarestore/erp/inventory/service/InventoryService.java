@@ -166,6 +166,243 @@ public class InventoryService {
         ).response();
     }
 
+    @Transactional
+    public void receivePurchaseGoodsAllocations(
+            List<PurchaseGoodsAllocation> allocations,
+            UUID goodsReceiptId,
+            String notes,
+            String userId
+    ) {
+        if (allocations == null || allocations.isEmpty()) {
+            throw new ResourceConflictException(
+                    "A goods receipt must contain at least one warehouse allocation"
+            );
+        }
+
+        UUID createdBy;
+        try {
+            createdBy = UUID.fromString(userId);
+        } catch (IllegalArgumentException exception) {
+            throw new ResourceConflictException(
+                    "Authenticated user ID is invalid"
+            );
+        }
+
+        appUserRepository.findById(createdBy)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Authenticated user not found"
+                ));
+
+        // Validate basic input before acquiring database locks.
+        for (PurchaseGoodsAllocation allocation : allocations) {
+            if (allocation == null
+                    || allocation.productId() == null
+                    || allocation.warehouseId() == null
+                    || allocation.quantity() == null
+                    || allocation.unitCost() == null) {
+                throw new ResourceConflictException(
+                        "Every receipt allocation must specify product, warehouse, quantity and unit cost"
+                );
+            }
+
+            if (allocation.quantity().signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Warehouse receipt quantities must be greater than zero"
+                );
+            }
+
+            if (allocation.unitCost().signum() < 0) {
+                throw new ResourceConflictException(
+                        "Purchase unit cost cannot be negative"
+                );
+            }
+        }
+
+        List<UUID> warehouseIds = allocations.stream()
+                .map(PurchaseGoodsAllocation::warehouseId)
+                .distinct()
+                .sorted()
+                .toList();
+
+        List<UUID> productIds = allocations.stream()
+                .map(PurchaseGoodsAllocation::productId)
+                .distinct()
+                .sorted()
+                .toList();
+
+        // Global lock order: warehouses -> products -> balances -> stock.
+        Map<UUID, Warehouse> warehouses = new java.util.LinkedHashMap<>();
+        for (UUID warehouseId : warehouseIds) {
+            Warehouse warehouse = warehouseRepository
+                    .findByIdForUpdate(warehouseId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Warehouse not found: " + warehouseId
+                    ));
+
+            if (!warehouse.isActive()) {
+                throw new ResourceConflictException(
+                        "Warehouse " + warehouse.getCode()
+                                + " is inactive. Activate it before receiving goods."
+                );
+            }
+
+            warehouses.put(warehouseId, warehouse);
+        }
+
+        Map<UUID, Product> products = new java.util.LinkedHashMap<>();
+        for (UUID productId : productIds) {
+            Product product = productRepository
+                    .findActiveByIdForUpdate(productId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Active product not found: " + productId
+                    ));
+
+            products.put(productId, product);
+        }
+
+        Map<UUID, InventoryBalance> balances = new java.util.LinkedHashMap<>();
+        for (UUID productId : productIds) {
+            Product product = products.get(productId);
+
+            InventoryBalance balance = balanceRepository
+                    .findByProductIdForUpdate(productId)
+                    .orElseGet(() -> balanceRepository.save(
+                            InventoryBalance.create(product)
+                    ));
+
+            balances.put(productId, balance);
+        }
+
+        // Normalize quantities against each product's UOM and aggregate
+        // quantities by product before changing global inventory.
+        Map<UUID, BigDecimal> totalsByProduct = new java.util.LinkedHashMap<>();
+        for (PurchaseGoodsAllocation allocation : allocations) {
+            Product product = products.get(allocation.productId());
+            BigDecimal normalized;
+
+            try {
+                normalized = allocation.quantity().setScale(
+                        product.getUom().getQuantityScale(),
+                        RoundingMode.UNNECESSARY
+                );
+            } catch (ArithmeticException exception) {
+                throw new ResourceConflictException(
+                        "Quantity for product " + product.getSku()
+                                + " exceeds the precision allowed for "
+                                + product.getUom().getCode()
+                );
+            }
+
+            if (normalized.signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Receipt allocation quantity must be greater than zero for "
+                                + product.getSku()
+                );
+            }
+
+            totalsByProduct.merge(
+                    product.getId(),
+                    normalized,
+                    BigDecimal::add
+            );
+        }
+
+        // Lock all warehouse stock rows in a deterministic order.
+        Map<WarehouseStockId, WarehouseStock> stocks =
+                new java.util.LinkedHashMap<>();
+
+        List<WarehouseStockId> stockIds = allocations.stream()
+                .map(allocation -> new WarehouseStockId(
+                        allocation.warehouseId(),
+                        allocation.productId()
+                ))
+                .distinct()
+                .sorted(
+                        java.util.Comparator
+                                .comparing(WarehouseStockId::getWarehouseId)
+                                .thenComparing(WarehouseStockId::getProductId)
+                )
+                .toList();
+
+        for (WarehouseStockId stockId : stockIds) {
+            Warehouse warehouse = warehouses.get(stockId.getWarehouseId());
+            Product product = products.get(stockId.getProductId());
+
+            WarehouseStock stock = warehouseStockRepository
+                    .findByIdForUpdate(stockId)
+                    .orElseGet(() -> warehouseStockRepository.save(
+                            WarehouseStock.create(warehouse, product)
+                    ));
+
+            stocks.put(stockId, stock);
+        }
+
+        // Apply each warehouse receipt using its own weighted-average cost.
+        for (PurchaseGoodsAllocation allocation : allocations) {
+            WarehouseStockId stockId = new WarehouseStockId(
+                    allocation.warehouseId(),
+                    allocation.productId()
+            );
+
+            Product product = products.get(allocation.productId());
+            Warehouse warehouse = warehouses.get(allocation.warehouseId());
+            WarehouseStock stock = stocks.get(stockId);
+
+            BigDecimal quantity = allocation.quantity().setScale(
+                    product.getUom().getQuantityScale(),
+                    RoundingMode.UNNECESSARY
+            );
+
+            BigDecimal unitCost = allocation.unitCost().setScale(
+                    4, RoundingMode.HALF_UP
+            );
+
+            try {
+                stock.receive(quantity, unitCost);
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                throw new ResourceConflictException(
+                        "Unable to receive " + product.getSku()
+                                + " into warehouse " + warehouse.getCode()
+                                + ": " + exception.getMessage()
+                );
+            }
+
+            movementRepository.save(StockMovement.create(
+                    product,
+                    warehouse,
+                    "IN",
+                    quantity,
+                    "GOODS_RECEIPT",
+                    goodsReceiptId,
+                    notes,
+                    createdBy,
+                    unitCost
+            ));
+        }
+
+        // Global inventory is updated once per product, regardless of
+        // how many warehouses received that product.
+        for (UUID productId : productIds) {
+            try {
+                balances.get(productId).applyChange(
+                        totalsByProduct.get(productId)
+                );
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                throw new ResourceConflictException(
+                        "Unable to update global inventory for product "
+                                + products.get(productId).getSku()
+                                + ": " + exception.getMessage()
+                );
+            }
+        }
+
+        warehouseStockRepository.flush();
+        balanceRepository.flush();
+        movementRepository.flush();
+    }
+
+
+
     private MovementResult processMovement(
             UUID productId,
             BigDecimal change,
@@ -176,6 +413,25 @@ public class InventoryService {
             String userId,
             BigDecimal incomingUnitCost
     ) {
+        // Match stock-transfer and batch-receipt lock order.
+        Warehouse mainWarehouse = warehouseRepository
+                .findByCodeAndActiveTrue("MAIN")
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Active MAIN warehouse not found"
+                ));
+
+        Warehouse warehouse = warehouseRepository
+                .findByIdForUpdate(mainWarehouse.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "MAIN warehouse not found"
+                ));
+
+        if (!warehouse.isActive()) {
+            throw new ResourceConflictException(
+                    "The MAIN warehouse is inactive. Activate it before changing stock."
+            );
+        }
+
         Product product = productRepository
                 .findActiveByIdForUpdate(productId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -198,15 +454,9 @@ public class InventoryService {
         }
 
         InventoryBalance balance = balanceRepository
-                .findByProductId(productId)
+                .findByProductIdForUpdate(productId)
                 .orElseGet(() -> balanceRepository.save(
                         InventoryBalance.create(product)
-                ));
-
-        Warehouse warehouse = warehouseRepository
-                .findByCodeAndActiveTrue("MAIN")
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Active MAIN warehouse not found"
                 ));
 
         WarehouseStockId stockId = new WarehouseStockId(
@@ -247,7 +497,7 @@ public class InventoryService {
                 .getId();
 
         movementRepository.save(StockMovement.create(
-                product, movementType, change,
+                product, warehouse, movementType, change,
                 referenceType, referenceId, notes, createdBy,
                 incomingUnitCost != null ? incomingUnitCost : unitCost
         ));
@@ -323,20 +573,286 @@ public class InventoryService {
         );
     }
     @Transactional
+    public List<SalesDispatchCost> dispatchSalesOrderAllocations(
+            List<SalesDispatchAllocation> allocations,
+            UUID salesOrderId,
+            String notes,
+            String userId
+    ) {
+        if (allocations == null || allocations.isEmpty()) {
+            throw new ResourceConflictException(
+                    "A sales order must contain at least one warehouse dispatch allocation"
+            );
+        }
+
+        UUID createdBy;
+        try {
+            createdBy = UUID.fromString(userId);
+        } catch (IllegalArgumentException exception) {
+            throw new ResourceConflictException("Authenticated user ID is invalid");
+        }
+
+        appUserRepository.findById(createdBy)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Authenticated user not found"
+                ));
+
+        java.util.Set<String> allocationKeys = new java.util.HashSet<>();
+        for (SalesDispatchAllocation allocation : allocations) {
+            if (allocation == null
+                    || allocation.productId() == null
+                    || allocation.warehouseId() == null
+                    || allocation.quantity() == null) {
+                throw new ResourceConflictException(
+                        "Every sales dispatch allocation must specify product, warehouse and quantity"
+                );
+            }
+
+            if (allocation.quantity().signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Sales dispatch quantities must be greater than zero"
+                );
+            }
+
+            String key = allocation.productId() + ":" + allocation.warehouseId();
+            if (!allocationKeys.add(key)) {
+                throw new ResourceConflictException(
+                        "A product cannot have duplicate allocations to the same warehouse in one dispatch"
+                );
+            }
+        }
+
+        List<UUID> warehouseIds = allocations.stream()
+                .map(SalesDispatchAllocation::warehouseId)
+                .distinct()
+                .sorted()
+                .toList();
+
+        List<UUID> productIds = allocations.stream()
+                .map(SalesDispatchAllocation::productId)
+                .distinct()
+                .sorted()
+                .toList();
+
+        // Shared lock order: warehouses -> products -> balances -> stock.
+        Map<UUID, Warehouse> warehouses = new java.util.LinkedHashMap<>();
+        for (UUID warehouseId : warehouseIds) {
+            Warehouse warehouse = warehouseRepository.findByIdForUpdate(warehouseId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Warehouse not found: " + warehouseId
+                    ));
+
+            if (!warehouse.isActive()) {
+                throw new ResourceConflictException(
+                        "Warehouse " + warehouse.getCode()
+                                + " is inactive. Activate it before dispatching sales."
+                );
+            }
+
+            warehouses.put(warehouseId, warehouse);
+        }
+
+        Map<UUID, Product> products = new java.util.LinkedHashMap<>();
+        for (UUID productId : productIds) {
+            Product product = productRepository.findActiveByIdForUpdate(productId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Active product not found: " + productId
+                    ));
+            products.put(productId, product);
+        }
+
+        Map<UUID, BigDecimal> totalsByProduct = new java.util.LinkedHashMap<>();
+        for (SalesDispatchAllocation allocation : allocations) {
+            Product product = products.get(allocation.productId());
+            BigDecimal quantity;
+
+            try {
+                quantity = allocation.quantity().setScale(
+                        product.getUom().getQuantityScale(),
+                        RoundingMode.UNNECESSARY
+                );
+            } catch (ArithmeticException exception) {
+                throw new ResourceConflictException(
+                        "Dispatch quantity for " + product.getSku()
+                                + " exceeds the precision allowed for "
+                                + product.getUom().getCode()
+                );
+            }
+
+            if (quantity.signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Dispatch quantity must be greater than zero for " + product.getSku()
+                );
+            }
+
+            totalsByProduct.merge(product.getId(), quantity, BigDecimal::add);
+        }
+
+        Map<UUID, InventoryBalance> balances = new java.util.LinkedHashMap<>();
+        for (UUID productId : productIds) {
+            InventoryBalance balance = balanceRepository.findByProductIdForUpdate(productId)
+                    .orElseThrow(() -> new ResourceConflictException(
+                            "Inventory balance is missing for product "
+                                    + products.get(productId).getSku()
+                    ));
+            balances.put(productId, balance);
+        }
+
+        List<WarehouseStockId> stockIds = allocations.stream()
+                .map(allocation -> new WarehouseStockId(
+                        allocation.warehouseId(),
+                        allocation.productId()
+                ))
+                .distinct()
+                .sorted(
+                        java.util.Comparator
+                                .comparing(WarehouseStockId::getWarehouseId)
+                                .thenComparing(WarehouseStockId::getProductId)
+                )
+                .toList();
+
+        Map<WarehouseStockId, WarehouseStock> stocks = new java.util.LinkedHashMap<>();
+        for (WarehouseStockId stockId : stockIds) {
+            WarehouseStock stock = warehouseStockRepository.findByIdForUpdate(stockId)
+                    .orElseThrow(() -> new ResourceConflictException(
+                            "No stock record exists for product "
+                                    + products.get(stockId.getProductId()).getSku()
+                                    + " in warehouse "
+                                    + warehouses.get(stockId.getWarehouseId()).getCode()
+                    ));
+            stocks.put(stockId, stock);
+        }
+
+        // Check all MAIN allocations together before changing any stock.
+        for (UUID productId : productIds) {
+            BigDecimal mainDispatch = allocations.stream()
+                    .filter(a -> a.productId().equals(productId))
+                    .filter(a -> "MAIN".equals(
+                            warehouses.get(a.warehouseId()).getCode()
+                    ))
+                    .map(SalesDispatchAllocation::quantity)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            if (mainDispatch.signum() > 0) {
+                Warehouse main = warehouses.values().stream()
+                        .filter(w -> "MAIN".equals(w.getCode()))
+                        .findFirst()
+                        .orElseThrow();
+
+                WarehouseStock mainStock = stocks.get(
+                        new WarehouseStockId(main.getId(), productId)
+                );
+
+                if (mainStock.getQuantityOnHand().subtract(mainDispatch)
+                        .compareTo(balances.get(productId).getQuantityReserved()) < 0) {
+                    throw new ResourceConflictException(
+                            "Dispatch from MAIN would reduce " + products.get(productId).getSku()
+                                    + " below its reserved quantity. Dispatch from another warehouse "
+                                    + "or reduce the reserved orders first."
+                    );
+                }
+            }
+        }
+
+        List<SalesDispatchCost> results = new java.util.ArrayList<>();
+
+        for (SalesDispatchAllocation allocation : allocations) {
+            Product product = products.get(allocation.productId());
+            Warehouse warehouse = warehouses.get(allocation.warehouseId());
+            WarehouseStock stock = stocks.get(new WarehouseStockId(
+                    allocation.warehouseId(),
+                    allocation.productId()
+            ));
+
+            BigDecimal quantity = allocation.quantity().setScale(
+                    product.getUom().getQuantityScale(),
+                    RoundingMode.UNNECESSARY
+            );
+
+            BigDecimal unitCost;
+            try {
+                unitCost = stock.issue(quantity);
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                throw new ResourceConflictException(
+                        "Unable to dispatch " + product.getSku()
+                                + " from warehouse " + warehouse.getCode()
+                                + ": " + exception.getMessage()
+                );
+            }
+
+            BigDecimal lineCost = quantity.multiply(unitCost)
+                    .setScale(4, RoundingMode.HALF_UP);
+
+            movementRepository.save(StockMovement.create(
+                    product,
+                    warehouse,
+                    "OUT",
+                    quantity.negate(),
+                    "SALES_ORDER",
+                    salesOrderId,
+                    notes,
+                    createdBy,
+                    unitCost
+            ));
+
+            results.add(new SalesDispatchCost(
+                    product.getId(),
+                    warehouse.getId(),
+                    quantity,
+                    unitCost,
+                    lineCost
+            ));
+        }
+
+        for (UUID productId : productIds) {
+            try {
+                balances.get(productId).applyChange(
+                        totalsByProduct.get(productId).negate()
+                );
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                throw new ResourceConflictException(
+                        "Unable to update global inventory for "
+                                + products.get(productId).getSku()
+                                + ": " + exception.getMessage()
+                );
+            }
+        }
+
+        warehouseStockRepository.flush();
+        balanceRepository.flush();
+        movementRepository.flush();
+
+        return results;
+    }
+
+    @Transactional
     public OpeningCostInitializationResponse initializeOpeningCost(
             OpeningCostInitializationRequest request,
             String userId
     ) {
-        Product product = productRepository
-                .findActiveByIdForUpdate(request.productId())
-                .orElseThrow(() -> new ResourceNotFoundException(
-                        "Active product not found: " + request.productId()
-                ));
-
+        // Keep the global lock order consistent with receipts, transfers
+        // and sales dispatch: warehouse before product.
         Warehouse warehouse = warehouseRepository
                 .findByCodeAndActiveTrue("MAIN")
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Active MAIN warehouse not found"
+                ));
+
+        warehouse = warehouseRepository.findByIdForUpdate(warehouse.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "MAIN warehouse not found"
+                ));
+
+        if (!warehouse.isActive()) {
+            throw new ResourceConflictException(
+                    "MAIN warehouse is inactive. Activate it before initializing stock cost."
+            );
+        }
+
+        Product product = productRepository
+                .findActiveByIdForUpdate(request.productId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Active product not found: " + request.productId()
                 ));
 
         WarehouseStockId stockId = new WarehouseStockId(
@@ -440,8 +956,11 @@ public class InventoryService {
                 movement.getId(),
                 movement.getProduct().getId(),
                 movement.getProduct().getSku(),
+                movement.getWarehouse() == null ? null : movement.getWarehouse().getId(),
+                movement.getWarehouse() == null ? null : movement.getWarehouse().getCode(),
                 movement.getMovementType(),
                 movement.getQuantityChange(),
+                movement.getUnitCost(),
                 movement.getReferenceType(),
                 movement.getReferenceId(),
                 movement.getNotes(),

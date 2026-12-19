@@ -1,6 +1,7 @@
 package com.hardwarestore.erp.sales.dto;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.UUID;
 
 public record SalesOrderItemResponse(
@@ -16,6 +17,6 @@ public record SalesOrderItemResponse(
         BigDecimal gstRate,
         BigDecimal taxableValue,
         BigDecimal taxAmount,
-        BigDecimal lineTotal
-) {
-}
+        BigDecimal lineTotal,
+        List<SalesOrderWarehouseAllocationResponse> allocations
+) {}

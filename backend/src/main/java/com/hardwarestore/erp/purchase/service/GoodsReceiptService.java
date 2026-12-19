@@ -1,16 +1,20 @@
-
 package com.hardwarestore.erp.purchase.service;
 
 import com.hardwarestore.erp.auth.repository.AppUserRepository;
 import com.hardwarestore.erp.common.exception.ResourceConflictException;
 import com.hardwarestore.erp.common.exception.ResourceNotFoundException;
+import com.hardwarestore.erp.inventory.dto.PurchaseGoodsAllocation;
 import com.hardwarestore.erp.inventory.service.InventoryService;
 import com.hardwarestore.erp.purchase.dto.*;
 import com.hardwarestore.erp.purchase.entity.*;
 import com.hardwarestore.erp.purchase.repository.*;
+import com.hardwarestore.erp.warehouse.entity.Warehouse;
+import com.hardwarestore.erp.warehouse.repository.WarehouseRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 
 @Service
@@ -20,6 +24,8 @@ public class GoodsReceiptService {
     private final PurchaseOrderItemRepository purchaseOrderItemRepository;
     private final GoodsReceiptRepository goodsReceiptRepository;
     private final GoodsReceiptItemRepository goodsReceiptItemRepository;
+    private final GoodsReceiptItemWarehouseAllocationRepository allocationRepository;
+    private final WarehouseRepository warehouseRepository;
     private final InventoryService inventoryService;
     private final AppUserRepository appUserRepository;
 
@@ -28,6 +34,8 @@ public class GoodsReceiptService {
             PurchaseOrderItemRepository purchaseOrderItemRepository,
             GoodsReceiptRepository goodsReceiptRepository,
             GoodsReceiptItemRepository goodsReceiptItemRepository,
+            GoodsReceiptItemWarehouseAllocationRepository allocationRepository,
+            WarehouseRepository warehouseRepository,
             InventoryService inventoryService,
             AppUserRepository appUserRepository
     ) {
@@ -35,6 +43,8 @@ public class GoodsReceiptService {
         this.purchaseOrderItemRepository = purchaseOrderItemRepository;
         this.goodsReceiptRepository = goodsReceiptRepository;
         this.goodsReceiptItemRepository = goodsReceiptItemRepository;
+        this.allocationRepository = allocationRepository;
+        this.warehouseRepository = warehouseRepository;
         this.inventoryService = inventoryService;
         this.appUserRepository = appUserRepository;
     }
@@ -47,8 +57,7 @@ public class GoodsReceiptService {
     ) {
         UUID authenticatedUserId = getAuthenticatedUserId(userId);
 
-        // Lock the PO first. Concurrent receipts against this PO
-        // must wait until the current receipt transaction completes.
+        // Serialize receipts against the same purchase order.
         PurchaseOrder order = purchaseOrderRepository
                 .findByIdForUpdate(purchaseOrderId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -58,7 +67,8 @@ public class GoodsReceiptService {
         if (order.getStatus() != PurchaseOrderStatus.APPROVED
                 && order.getStatus() != PurchaseOrderStatus.PARTIALLY_RECEIVED) {
             throw new ResourceConflictException(
-                    "Goods can only be received against approved purchase orders"
+                    "Goods can only be received against approved or partially received purchase orders. "
+                            + "Check the purchase order status before retrying."
             );
         }
 
@@ -67,7 +77,7 @@ public class GoodsReceiptService {
 
         if (orderItems.isEmpty()) {
             throw new ResourceConflictException(
-                    "Purchase order has no items"
+                    "This purchase order has no items to receive."
             );
         }
 
@@ -77,8 +87,6 @@ public class GoodsReceiptService {
         }
 
         Set<UUID> requestedItemIds = new HashSet<>();
-
-        // Resolve and validate all lines before changing inventory.
         List<PreparedReceiptItem> preparedItems = new ArrayList<>();
 
         for (GoodsReceiptItemRequest itemRequest : request.items()) {
@@ -86,7 +94,8 @@ public class GoodsReceiptService {
 
             if (!requestedItemIds.add(orderItemId)) {
                 throw new ResourceConflictException(
-                        "Duplicate purchase order item in goods receipt"
+                        "The same purchase-order item appears more than once. "
+                                + "Combine its received quantity into one receipt line."
                 );
             }
 
@@ -94,43 +103,46 @@ public class GoodsReceiptService {
 
             if (orderItem == null) {
                 throw new ResourceConflictException(
-                        "Goods receipt item does not belong to this purchase order"
+                        "A receipt item does not belong to this purchase order. "
+                                + "Select an item from the selected purchase order."
                 );
             }
 
-            if (itemRequest.receivedQuantity() == null
-                    || itemRequest.receivedQuantity()
-                    .compareTo(java.math.BigDecimal.ZERO) <= 0) {
+            BigDecimal receivedQuantity = itemRequest.receivedQuantity();
+
+            if (receivedQuantity == null || receivedQuantity.signum() <= 0) {
                 throw new ResourceConflictException(
-                        "Received quantity must be greater than zero"
-                );
-            }
-            try {
-                itemRequest.receivedQuantity().setScale(
-                        orderItem.getProduct().getUom().getQuantityScale(),
-                        java.math.RoundingMode.UNNECESSARY
-                );
-            } catch (ArithmeticException exception) {
-                throw new ResourceConflictException(
-                        "Received quantity exceeds the unit of measure precision"
+                        "Received quantity must be greater than zero."
                 );
             }
 
-            if (itemRequest.receivedQuantity()
-                    .compareTo(orderItem.getOutstandingQuantity()) > 0) {
+            validateQuantityPrecision(
+                    receivedQuantity,
+                    orderItem,
+                    "Received quantity"
+            );
+
+            BigDecimal outstanding = orderItem.getOutstandingQuantity();
+            if (receivedQuantity.compareTo(outstanding) > 0) {
                 throw new ResourceConflictException(
-                        "Received quantity cannot exceed outstanding quantity"
+                        "Received quantity " + receivedQuantity
+                                + " exceeds the outstanding purchase-order quantity "
+                                + outstanding + " for " + orderItem.getSkuSnapshot()
+                                + ". Check previous receipts and the delivery quantity."
                 );
             }
+
+            List<PreparedWarehouseAllocation> allocations =
+                    prepareAllocations(itemRequest, orderItem, receivedQuantity);
 
             preparedItems.add(new PreparedReceiptItem(
                     orderItem,
-                    itemRequest.receivedQuantity()
+                    receivedQuantity,
+                    allocations
             ));
         }
 
-        // Stable product lock order reduces deadlock risk when
-        // different POs receive overlapping products concurrently.
+        // Stable ordering before the inventory service acquires product locks.
         preparedItems.sort(
                 Comparator.comparing(
                         item -> item.orderItem().getProduct().getId()
@@ -145,22 +157,24 @@ public class GoodsReceiptService {
                 authenticatedUserId
         );
 
-        // Flush to obtain the database-generated receipt number and ID.
         GoodsReceipt savedReceipt =
                 goodsReceiptRepository.saveAndFlush(receipt);
 
         List<GoodsReceiptItem> receiptItems = new ArrayList<>();
+        List<GoodsReceiptItemWarehouseAllocation> allocationEntities =
+                new ArrayList<>();
+        List<PurchaseGoodsAllocation> inventoryAllocations =
+                new ArrayList<>();
 
         for (PreparedReceiptItem prepared : preparedItems) {
             PurchaseOrderItem orderItem = prepared.orderItem();
-            java.math.BigDecimal quantity = prepared.quantity();
 
-            orderItem.recordReceivedQuantity(quantity);
+            orderItem.recordReceivedQuantity(prepared.quantity());
 
             GoodsReceiptItem receiptItem = GoodsReceiptItem.create(
                     savedReceipt,
                     orderItem,
-                    quantity
+                    prepared.quantity()
             );
 
             receiptItems.add(receiptItem);
@@ -168,26 +182,54 @@ public class GoodsReceiptService {
 
         goodsReceiptItemRepository.saveAllAndFlush(receiptItems);
 
-        // Update inventory and write the stock ledger for every line.
-        // These operations participate in this same transaction.
+        // Persist the warehouse split and prepare one atomic inventory batch.
+        for (int i = 0; i < preparedItems.size(); i++) {
+            PreparedReceiptItem prepared = preparedItems.get(i);
+            GoodsReceiptItem receiptItem = receiptItems.get(i);
+
+            for (PreparedWarehouseAllocation preparedAllocation
+                    : prepared.allocations()) {
+
+                Warehouse warehouse = preparedAllocation.warehouse();
+                BigDecimal quantity = preparedAllocation.quantity();
+                BigDecimal unitCost = prepared.orderItem().getUnitCost();
+
+                allocationEntities.add(
+                        GoodsReceiptItemWarehouseAllocation.create(
+                                receiptItem,
+                                warehouse,
+                                quantity,
+                                unitCost
+                        )
+                );
+
+                inventoryAllocations.add(new PurchaseGoodsAllocation(
+                        prepared.orderItem().getProduct().getId(),
+                        warehouse.getId(),
+                        quantity,
+                        unitCost
+                ));
+            }
+        }
+
+        allocationRepository.saveAllAndFlush(allocationEntities);
+
         String movementNotes = "Goods receipt " +
                 savedReceipt.getReceiptNumber();
 
-        for (PreparedReceiptItem prepared : preparedItems) {
-            inventoryService.receivePurchaseGoods(
-                    prepared.orderItem().getProduct().getId(),
-                    prepared.quantity(),
-                    prepared.orderItem().getUnitCost(),
-                    savedReceipt.getId(),
-                    movementNotes,
-                    userId
-            );
-        }
+        // One call handles all products and warehouses. Any failure rolls
+        // back receipt rows, allocation rows, PO quantities and inventory.
+        inventoryService.receivePurchaseGoodsAllocations(
+                inventoryAllocations,
+                savedReceipt.getId(),
+                movementNotes,
+                userId
+        );
 
         boolean fullyReceived = orderItems.stream()
                 .allMatch(item ->
                         item.getOutstandingQuantity()
-                                .compareTo(java.math.BigDecimal.ZERO) == 0
+                                .compareTo(BigDecimal.ZERO) == 0
                 );
 
         if (fullyReceived) {
@@ -199,6 +241,124 @@ public class GoodsReceiptService {
         purchaseOrderRepository.flush();
 
         return toResponse(savedReceipt, receiptItems);
+    }
+
+    private List<PreparedWarehouseAllocation> prepareAllocations(
+            GoodsReceiptItemRequest itemRequest,
+            PurchaseOrderItem orderItem,
+            BigDecimal receivedQuantity
+    ) {
+        List<GoodsReceiptWarehouseAllocationRequest> requestedAllocations =
+                itemRequest.allocations();
+
+        // Backward compatibility: older clients without an allocations
+        // property continue to receive goods into the MAIN warehouse.
+        if (requestedAllocations == null) {
+            Warehouse main = warehouseRepository
+                    .findByCodeAndActiveTrue("MAIN")
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Active MAIN warehouse not found. Activate or restore MAIN "
+                                    + "before receiving goods without explicit allocations."
+                    ));
+
+            return List.of(new PreparedWarehouseAllocation(
+                    main,
+                    receivedQuantity
+            ));
+        }
+
+        if (requestedAllocations.isEmpty()) {
+            throw new ResourceConflictException(
+                    "Warehouse allocations were supplied but the list is empty. "
+                            + "Add at least one warehouse allocation or omit allocations to use MAIN."
+            );
+        }
+
+        Set<UUID> warehouseIds = new HashSet<>();
+        List<PreparedWarehouseAllocation> prepared = new ArrayList<>();
+        BigDecimal allocatedTotal = BigDecimal.ZERO;
+
+        for (GoodsReceiptWarehouseAllocationRequest allocation
+                : requestedAllocations) {
+
+            if (allocation == null
+                    || allocation.warehouseId() == null
+                    || allocation.quantity() == null) {
+                throw new ResourceConflictException(
+                        "Each warehouse allocation must contain a warehouse and quantity."
+                );
+            }
+
+            if (!warehouseIds.add(allocation.warehouseId())) {
+                throw new ResourceConflictException(
+                        "A warehouse is listed more than once for "
+                                + orderItem.getSkuSnapshot()
+                                + ". Combine quantities for the same warehouse."
+                );
+            }
+
+            if (allocation.quantity().signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Warehouse allocation quantity must be greater than zero for "
+                                + orderItem.getSkuSnapshot() + "."
+                );
+            }
+
+            validateQuantityPrecision(
+                    allocation.quantity(),
+                    orderItem,
+                    "Warehouse allocation quantity"
+            );
+
+            Warehouse warehouse = warehouseRepository
+                    .findById(allocation.warehouseId())
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Warehouse not found: " + allocation.warehouseId()
+                    ));
+
+            prepared.add(new PreparedWarehouseAllocation(
+                    warehouse,
+                    allocation.quantity()
+            ));
+
+            allocatedTotal = allocatedTotal.add(allocation.quantity());
+        }
+
+        if (allocatedTotal.compareTo(receivedQuantity) != 0) {
+            throw new ResourceConflictException(
+                    "Warehouse allocations total " + allocatedTotal
+                            + " but received quantity is " + receivedQuantity
+                            + " for " + orderItem.getSkuSnapshot()
+                            + ". Adjust the allocation quantities so they exactly equal the received quantity."
+            );
+        }
+
+        prepared.sort(
+                Comparator.comparing(
+                        allocation -> allocation.warehouse().getId()
+                )
+        );
+
+        return prepared;
+    }
+
+    private void validateQuantityPrecision(
+            BigDecimal quantity,
+            PurchaseOrderItem orderItem,
+            String fieldName
+    ) {
+        try {
+            quantity.setScale(
+                    orderItem.getProduct().getUom().getQuantityScale(),
+                    RoundingMode.UNNECESSARY
+            );
+        } catch (ArithmeticException exception) {
+            throw new ResourceConflictException(
+                    fieldName + " for " + orderItem.getSkuSnapshot()
+                            + " exceeds the precision allowed for "
+                            + orderItem.getUomCodeSnapshot() + "."
+            );
+        }
     }
 
     @Transactional(readOnly = true)
@@ -258,6 +418,37 @@ public class GoodsReceiptService {
             GoodsReceipt receipt,
             List<GoodsReceiptItem> items
     ) {
+        List<UUID> itemIds = items.stream()
+                .map(GoodsReceiptItem::getId)
+                .toList();
+
+        Map<UUID, List<GoodsReceiptWarehouseAllocationResponse>> allocationsByItem =
+                new HashMap<>();
+
+        if (!itemIds.isEmpty()) {
+            allocationRepository
+                    .findByGoodsReceiptItemIdInOrderByGoodsReceiptItemIdAscWarehouseCodeAsc(
+                            itemIds
+                    )
+                    .forEach(allocation -> {
+                        Warehouse warehouse = allocation.getWarehouse();
+
+                        allocationsByItem
+                                .computeIfAbsent(
+                                        allocation.getGoodsReceiptItem().getId(),
+                                        ignored -> new ArrayList<>()
+                                )
+                                .add(new GoodsReceiptWarehouseAllocationResponse(
+                                        allocation.getId(),
+                                        warehouse.getId(),
+                                        warehouse.getCode(),
+                                        warehouse.getName(),
+                                        allocation.getAllocatedQuantity(),
+                                        allocation.getUnitCostSnapshot()
+                                ));
+                    });
+        }
+
         List<GoodsReceiptItemResponse> itemResponses = items.stream()
                 .map(item -> {
                     PurchaseOrderItem orderItem =
@@ -270,7 +461,11 @@ public class GoodsReceiptService {
                             orderItem.getSkuSnapshot(),
                             orderItem.getProductNameSnapshot(),
                             orderItem.getUomCodeSnapshot(),
-                            item.getReceivedQuantity()
+                            item.getReceivedQuantity(),
+                            allocationsByItem.getOrDefault(
+                                    item.getId(),
+                                    List.of()
+                            )
                     );
                 })
                 .toList();
@@ -298,6 +493,12 @@ public class GoodsReceiptService {
 
     private record PreparedReceiptItem(
             PurchaseOrderItem orderItem,
-            java.math.BigDecimal quantity
+            BigDecimal quantity,
+            List<PreparedWarehouseAllocation> allocations
+    ) {}
+
+    private record PreparedWarehouseAllocation(
+            Warehouse warehouse,
+            BigDecimal quantity
     ) {}
 }

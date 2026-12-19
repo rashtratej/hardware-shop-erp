@@ -577,3 +577,98 @@
     width: 100%;
   }
 }
+
+/* Warehouse allocations within sales order lines */
+.sales-allocation-editor {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(127, 127, 127, 0.035);
+}
+
+.sales-allocation-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sales-allocation-heading strong {
+  font-size: 12px;
+}
+
+.sales-allocation-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(110px, 160px) 34px;
+  align-items: end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.sales-allocation-row label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sales-allocation-row button {
+  margin-bottom: 1px;
+}
+
+.sales-allocation-total {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: right;
+}
+
+@media (max-width: 560px) {
+  .sales-allocation-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .sales-allocation-row {
+    grid-template-columns: minmax(0, 1fr) 34px;
+  }
+
+  .sales-allocation-row label:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .sales-allocation-row label:nth-child(2) {
+    grid-column: 1;
+  }
+
+  .sales-allocation-row button {
+    grid-column: 2;
+  }
+}
+
+.sales-detail-allocations {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 7px;
+}
+
+.sales-detail-allocation {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.sales-detail-allocation small {
+  color: var(--muted);
+  font-size: 10px;
+}

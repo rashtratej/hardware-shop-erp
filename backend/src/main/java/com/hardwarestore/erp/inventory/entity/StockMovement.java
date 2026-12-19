@@ -1,7 +1,7 @@
-
 package com.hardwarestore.erp.inventory.entity;
 
 import com.hardwarestore.erp.catalogue.entity.Product;
+import com.hardwarestore.erp.warehouse.entity.Warehouse;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
@@ -19,6 +19,10 @@ public class StockMovement {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "product_id", nullable = false)
     private Product product;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "warehouse_id")
+    private Warehouse warehouse;
 
     @Column(name = "movement_type", nullable = false, length = 20)
     private String movementType;
@@ -48,6 +52,7 @@ public class StockMovement {
 
     public static StockMovement create(
             Product product,
+            Warehouse warehouse,
             String movementType,
             BigDecimal quantityChange,
             String referenceType,
@@ -58,6 +63,7 @@ public class StockMovement {
     ) {
         StockMovement movement = new StockMovement();
         movement.product = product;
+        movement.warehouse = warehouse;
         movement.movementType = movementType;
         movement.quantityChange = quantityChange;
         movement.referenceType = referenceType;
@@ -70,6 +76,7 @@ public class StockMovement {
 
     public UUID getId() { return id; }
     public Product getProduct() { return product; }
+    public Warehouse getWarehouse() { return warehouse; }
     public String getMovementType() { return movementType; }
     public BigDecimal getQuantityChange() { return quantityChange; }
     public BigDecimal getUnitCost() { return unitCost; }

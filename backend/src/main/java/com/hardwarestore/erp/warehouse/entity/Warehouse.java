@@ -36,6 +36,32 @@ public class Warehouse {
 
     protected Warehouse() {}
 
+    public static Warehouse create(
+            String code,
+            String name,
+            String address,
+            UUID createdBy
+    ) {
+        Warehouse warehouse = new Warehouse();
+        warehouse.code = code.trim().toUpperCase();
+        warehouse.name = name.trim();
+        warehouse.address = address == null || address.isBlank()
+                ? null
+                : address.trim();
+        warehouse.active = true;
+        warehouse.createdBy = createdBy;
+        return warehouse;
+    }
+
+    public void changeActiveStatus(boolean active) {
+        if ("MAIN".equalsIgnoreCase(code) && !active) {
+            throw new IllegalStateException(
+                    "The MAIN warehouse cannot be deactivated"
+            );
+        }
+        this.active = active;
+    }
+
     public UUID getId() { return id; }
     public String getCode() { return code; }
     public String getName() { return name; }

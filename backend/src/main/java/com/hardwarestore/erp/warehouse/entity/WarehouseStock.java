@@ -33,7 +33,7 @@ public class WarehouseStock {
     @Column(name = "cost_initialized", nullable = false)
     private boolean costInitialized;
 
-    @Column(name = "updated_at", insertable = false)
+    @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
     @Version
@@ -56,6 +56,7 @@ public class WarehouseStock {
         stock.quantityOnHand = BigDecimal.ZERO.setScale(3);
         stock.weightedAverageCost = BigDecimal.ZERO.setScale(4);
         stock.costInitialized = false;
+        stock.touch();
         return stock;
     }
 
@@ -101,6 +102,7 @@ public class WarehouseStock {
         }
 
         quantityOnHand = newQuantity.setScale(3, RoundingMode.UNNECESSARY);
+        touch();
     }
 
     public void addUncosted(BigDecimal quantity) {
@@ -116,6 +118,7 @@ public class WarehouseStock {
 
         // The warehouse now contains stock whose acquisition cost is unknown.
         costInitialized = false;
+        touch();
     }
 
     public BigDecimal issue(BigDecimal quantity) {
@@ -144,6 +147,7 @@ public class WarehouseStock {
         quantityOnHand = quantityOnHand
                 .subtract(quantity)
                 .setScale(3, RoundingMode.UNNECESSARY);
+        touch();
 
         return unitCost;
     }
@@ -173,6 +177,11 @@ public class WarehouseStock {
         );
 
         costInitialized = true;
+        touch();
+    }
+
+    private void touch() {
+        updatedAt = Instant.now();
     }
 
     public WarehouseStockId getId() { return id; }
