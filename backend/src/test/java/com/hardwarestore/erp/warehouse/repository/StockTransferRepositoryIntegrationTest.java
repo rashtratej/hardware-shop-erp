@@ -94,7 +94,7 @@ class StockTransferRepositoryIntegrationTest {
 
             Page<StockTransfer> drafts = transferRepository.search(
                     "DRAFT",
-                    null,
+                    fixture.sourceWarehouseId(),
                     PageRequest.of(0, 10)
             );
 
