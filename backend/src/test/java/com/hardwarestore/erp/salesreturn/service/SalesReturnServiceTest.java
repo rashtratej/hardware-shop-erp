@@ -83,6 +83,9 @@ class SalesReturnServiceTest {
     @Mock
     private CreditNoteApplicationRepository creditNoteApplicationRepository;
 
+    @Mock
+    private CreditNoteAccountingService creditNoteAccountingService;
+
     @InjectMocks
     private SalesReturnService service;
 

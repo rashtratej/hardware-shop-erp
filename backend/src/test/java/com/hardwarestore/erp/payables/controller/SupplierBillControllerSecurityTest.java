@@ -111,6 +111,7 @@ class SupplierBillControllerSecurityTest {
                 "PARTIALLY_PAID",
                 new BigDecimal("118.00"),
                 new BigDecimal("50.00"),
+                BigDecimal.ZERO,
                 new BigDecimal("68.00")
         );
     }

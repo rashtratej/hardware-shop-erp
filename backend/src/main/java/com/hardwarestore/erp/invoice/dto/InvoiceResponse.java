@@ -29,5 +29,9 @@ public record InvoiceResponse(
         BigDecimal sgstTotal,
         BigDecimal igstTotal,
         BigDecimal grandTotal,
+        Instant voidedAt,
+        UUID voidedById,
+        String voidedByName,
+        String voidReason,
         List<InvoiceLineResponse> lines
 ) {}

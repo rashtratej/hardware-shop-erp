@@ -48,7 +48,9 @@ public class JournalLine {
             BigDecimal amount,
             String description
     ) {
-        return create(lineNumber, account, amount, BigDecimal.ZERO, description);
+        return create(
+                lineNumber, account, amount, BigDecimal.ZERO, description, true
+        );
     }
 
     public static JournalLine credit(
@@ -57,7 +59,31 @@ public class JournalLine {
             BigDecimal amount,
             String description
     ) {
-        return create(lineNumber, account, BigDecimal.ZERO, amount, description);
+        return create(
+                lineNumber, account, BigDecimal.ZERO, amount, description, true
+        );
+    }
+
+    public static JournalLine reversalDebit(
+            int lineNumber,
+            ChartOfAccount account,
+            BigDecimal amount,
+            String description
+    ) {
+        return create(
+                lineNumber, account, amount, BigDecimal.ZERO, description, false
+        );
+    }
+
+    public static JournalLine reversalCredit(
+            int lineNumber,
+            ChartOfAccount account,
+            BigDecimal amount,
+            String description
+    ) {
+        return create(
+                lineNumber, account, BigDecimal.ZERO, amount, description, false
+        );
     }
 
     private static JournalLine create(
@@ -65,11 +91,13 @@ public class JournalLine {
             ChartOfAccount account,
             BigDecimal debit,
             BigDecimal credit,
-            String description
+            String description,
+            boolean requireActiveAccount
     ) {
-        if (lineNumber <= 0 || account == null || !account.isActive()) {
+        if (lineNumber <= 0 || account == null
+                || (requireActiveAccount && !account.isActive())) {
             throw new IllegalArgumentException(
-                    "Positive line number and active account are required."
+                    "Positive line number and a valid account are required."
             );
         }
 

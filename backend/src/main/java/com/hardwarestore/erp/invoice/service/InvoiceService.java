@@ -1,3 +1,4 @@
+
 package com.hardwarestore.erp.invoice.service;
 
 import com.hardwarestore.erp.auth.entity.AppUser;
@@ -12,17 +13,20 @@ import com.hardwarestore.erp.invoice.entity.Invoice;
 import com.hardwarestore.erp.invoice.entity.InvoiceLine;
 import com.hardwarestore.erp.invoice.repository.InvoiceLineRepository;
 import com.hardwarestore.erp.invoice.repository.InvoiceRepository;
+import com.hardwarestore.erp.payment.repository.InvoicePaymentRepository;
+import com.hardwarestore.erp.payment.repository.PaymentAllocationRepository;
 import com.hardwarestore.erp.sales.entity.SalesOrder;
 import com.hardwarestore.erp.sales.entity.SalesOrderItem;
 import com.hardwarestore.erp.sales.entity.SalesOrderStatus;
 import com.hardwarestore.erp.sales.repository.SalesOrderItemRepository;
 import com.hardwarestore.erp.sales.repository.SalesOrderRepository;
+import com.hardwarestore.erp.salesreturn.repository.CreditNoteApplicationRepository;
 import com.hardwarestore.erp.warehouse.entity.Warehouse;
 import com.hardwarestore.erp.warehouse.repository.WarehouseRepository;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -49,6 +53,10 @@ public class InvoiceService {
     private final AppUserRepository appUserRepository;
     private final WarehouseRepository warehouseRepository;
     private final InvoiceNumberService invoiceNumberService;
+    private final InvoiceAccountingService invoiceAccountingService;
+    private final InvoicePaymentRepository invoicePaymentRepository;
+    private final PaymentAllocationRepository paymentAllocationRepository;
+    private final CreditNoteApplicationRepository creditNoteApplicationRepository;
 
     @Value("${erp.seller.name:}")
     private String sellerName;
@@ -69,7 +77,11 @@ public class InvoiceService {
             SalesOrderItemRepository salesOrderItemRepository,
             AppUserRepository appUserRepository,
             WarehouseRepository warehouseRepository,
-            InvoiceNumberService invoiceNumberService
+            InvoiceNumberService invoiceNumberService,
+            InvoiceAccountingService invoiceAccountingService,
+            InvoicePaymentRepository invoicePaymentRepository,
+            PaymentAllocationRepository paymentAllocationRepository,
+            CreditNoteApplicationRepository creditNoteApplicationRepository
     ) {
         this.invoiceRepository = invoiceRepository;
         this.invoiceLineRepository = invoiceLineRepository;
@@ -78,6 +90,10 @@ public class InvoiceService {
         this.appUserRepository = appUserRepository;
         this.warehouseRepository = warehouseRepository;
         this.invoiceNumberService = invoiceNumberService;
+        this.invoiceAccountingService = invoiceAccountingService;
+        this.invoicePaymentRepository = invoicePaymentRepository;
+        this.paymentAllocationRepository = paymentAllocationRepository;
+        this.creditNoteApplicationRepository = creditNoteApplicationRepository;
     }
 
     @Transactional
@@ -263,10 +279,100 @@ public class InvoiceService {
         }
 
         invoiceLineRepository.saveAll(invoiceLines);
+        invoiceAccountingService.postInvoice(invoice);
         order.markInvoiced();
         salesOrderRepository.save(order);
 
         return toResponse(invoice, invoiceLines);
+    }
+
+    @Transactional
+    public InvoiceResponse voidInvoice(
+            UUID invoiceId,
+            String username,
+            String reason
+    ) {
+        Invoice invoice = invoiceRepository.findByIdForUpdate(invoiceId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Invoice not found: " + invoiceId));
+
+        if (username == null || username.isBlank()) {
+            throw new ResourceConflictException("Invalid authenticated user.");
+        }
+
+        UUID userId;
+        try {
+            userId = UUID.fromString(username);
+        } catch (IllegalArgumentException exception) {
+            throw new ResourceConflictException("Invalid authenticated user.");
+        }
+
+        AppUser user = appUserRepository.findById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "User not found: " + userId));
+
+        if (!user.isActive()) {
+            throw new ResourceConflictException(
+                    "An active user is required to void an invoice.");
+        }
+
+        if (!"ISSUED".equals(invoice.getDocumentStatus())) {
+            throw new ResourceConflictException(
+                    "Only issued invoices can be voided.");
+        }
+
+        if (reason == null || reason.isBlank()) {
+            throw new ResourceConflictException(
+                    "A reason is required to void an invoice.");
+        }
+
+        String normalizedReason = reason.trim();
+        if (normalizedReason.length() > 500) {
+            throw new ResourceConflictException(
+                    "Void reason cannot exceed 500 characters.");
+        }
+
+        ensureInvoiceHasNoSettlementActivity(invoice.getId());
+
+        // Reverse and post any existing invoice journal before changing
+        // the invoice status. Both operations join this transaction.
+        invoiceAccountingService.reverseInvoice(invoice, userId);
+        invoice.voidInvoice(user, normalizedReason);
+
+        List<InvoiceLine> lines =
+                invoiceLineRepository.findByInvoiceIdOrderByLineNumber(
+                        invoice.getId());
+
+        return toResponse(invoice, lines);
+    }
+
+    private void ensureInvoiceHasNoSettlementActivity(UUID invoiceId) {
+        BigDecimal directPayments =
+                invoicePaymentRepository.sumAmountByInvoiceId(invoiceId);
+
+        BigDecimal receiptAllocations =
+                paymentAllocationRepository.sumAllocatedByInvoiceId(invoiceId);
+
+        BigDecimal creditNotesApplied =
+                creditNoteApplicationRepository.sumAppliedByInvoiceId(invoiceId);
+
+        if (directPayments.signum() > 0) {
+            throw new ResourceConflictException(
+                    "Cannot void an invoice with recorded direct payments. "
+                            + "Reverse or resolve the payments first.");
+        }
+
+        if (receiptAllocations.signum() > 0) {
+            throw new ResourceConflictException(
+                    "Cannot void an invoice with allocated customer receipts. "
+                            + "Reverse or resolve the receipt allocations first.");
+        }
+
+        if (creditNotesApplied.signum() > 0) {
+            throw new ResourceConflictException(
+                    "Cannot void an invoice with applied credit notes. "
+                            + "Resolve the credit-note applications first.");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -350,6 +456,14 @@ public class InvoiceService {
                 invoice.getSgstTotal(),
                 invoice.getIgstTotal(),
                 invoice.getGrandTotal(),
+                invoice.getVoidedAt(),
+                invoice.getVoidedBy() == null
+                        ? null
+                        : invoice.getVoidedBy().getId(),
+                invoice.getVoidedBy() == null
+                        ? null
+                        : invoice.getVoidedBy().getDisplayName(),
+                invoice.getVoidReason(),
                 lineResponses
         );
     }
@@ -369,7 +483,7 @@ public class InvoiceService {
 
         if (sellerGstin != null && !sellerGstin.isBlank()
                 && !sellerGstin.trim().matches(
-                        "^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")) {
+                "^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")) {
             throw new ResourceConflictException(
                     "Configured seller GSTIN is invalid");
         }

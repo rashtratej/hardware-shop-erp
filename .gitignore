@@ -22,3 +22,9 @@ node_modules/
 .next/
 out/
 backend/.env
+
+# Local database backups
+backups/
+
+# Local pre-change backups
+*.before-receipts

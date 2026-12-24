@@ -28,6 +28,7 @@ public class GoodsReceiptService {
     private final WarehouseRepository warehouseRepository;
     private final InventoryService inventoryService;
     private final AppUserRepository appUserRepository;
+    private final GoodsReceiptAccountingService goodsReceiptAccountingService;
 
     public GoodsReceiptService(
             PurchaseOrderRepository purchaseOrderRepository,
@@ -37,7 +38,8 @@ public class GoodsReceiptService {
             GoodsReceiptItemWarehouseAllocationRepository allocationRepository,
             WarehouseRepository warehouseRepository,
             InventoryService inventoryService,
-            AppUserRepository appUserRepository
+            AppUserRepository appUserRepository,
+            GoodsReceiptAccountingService goodsReceiptAccountingService
     ) {
         this.purchaseOrderRepository = purchaseOrderRepository;
         this.purchaseOrderItemRepository = purchaseOrderItemRepository;
@@ -47,6 +49,7 @@ public class GoodsReceiptService {
         this.warehouseRepository = warehouseRepository;
         this.inventoryService = inventoryService;
         this.appUserRepository = appUserRepository;
+        this.goodsReceiptAccountingService = goodsReceiptAccountingService;
     }
 
     @Transactional
@@ -225,6 +228,11 @@ public class GoodsReceiptService {
                 movementNotes,
                 userId
         );
+
+        // Inventory and accounting must succeed or roll back together.
+        goodsReceiptAccountingService.postGoodsReceipt(
+                savedReceipt,
+                receiptItems);
 
         boolean fullyReceived = orderItems.stream()
                 .allMatch(item ->

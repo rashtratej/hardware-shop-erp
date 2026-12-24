@@ -2,6 +2,8 @@ package com.hardwarestore.erp.invoice.controller;
 
 import com.hardwarestore.erp.common.api.ApiResponse;
 import com.hardwarestore.erp.invoice.dto.InvoiceResponse;
+import com.hardwarestore.erp.invoice.dto.InvoiceVoidRequest;
+import jakarta.validation.Valid;
 import com.hardwarestore.erp.invoice.dto.InvoiceListResponse;
 import com.hardwarestore.erp.invoice.service.InvoiceService;
 import org.springframework.http.HttpStatus;
@@ -40,6 +42,25 @@ public class InvoiceController {
                         "Invoice issued successfully",
                         response
                 ));
+    }
+
+    @PostMapping("/{invoiceId}/void")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ApiResponse<InvoiceResponse>> voidInvoice(
+            @PathVariable UUID invoiceId,
+            @Valid @RequestBody InvoiceVoidRequest request,
+            Authentication authentication
+    ) {
+        return ResponseEntity.ok(
+                ApiResponse.success(
+                        "Invoice voided successfully",
+                        invoiceService.voidInvoice(
+                                invoiceId,
+                                authentication.getName(),
+                                request.reason()
+                        )
+                )
+        );
     }
 
     @GetMapping

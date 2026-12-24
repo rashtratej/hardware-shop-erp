@@ -21,6 +21,12 @@ import java.util.UUID;
 )
 public class SupplierBill {
 
+    public enum GstTreatment {
+        INTRA_STATE,
+        INTER_STATE,
+        NOT_APPLICABLE
+    }
+
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
@@ -40,6 +46,10 @@ public class SupplierBill {
 
     @Column(nullable = false, length = 20)
     private String status = "DRAFT";
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "gst_treatment", length = 20)
+    private GstTreatment gstTreatment;
 
     @Column(nullable = false, precision = 14, scale = 2)
     private BigDecimal subtotal = BigDecimal.ZERO.setScale(2);
@@ -94,11 +104,15 @@ public class SupplierBill {
         this.grandTotal = grandTotal;
     }
 
-    public void issue() {
+    public void issue(GstTreatment gstTreatment) {
         requireDraft();
         if (grandTotal == null || grandTotal.signum() <= 0) {
             throw new IllegalStateException("Supplier bill total must be greater than zero");
         }
+        if (gstTreatment == null) {
+            throw new IllegalArgumentException("GST treatment is required");
+        }
+        this.gstTreatment = gstTreatment;
         this.status = "ISSUED";
     }
 
@@ -126,6 +140,7 @@ public class SupplierBill {
     public LocalDate getBillDate() { return billDate; }
     public LocalDate getDueDate() { return dueDate; }
     public String getStatus() { return status; }
+    public GstTreatment getGstTreatment() { return gstTreatment; }
     public BigDecimal getSubtotal() { return subtotal; }
     public BigDecimal getTaxTotal() { return taxTotal; }
     public BigDecimal getGrandTotal() { return grandTotal; }

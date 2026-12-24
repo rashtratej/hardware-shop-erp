@@ -8,6 +8,8 @@ import com.hardwarestore.erp.payables.entity.SupplierBill;
 import com.hardwarestore.erp.payables.entity.SupplierBillPayment;
 import com.hardwarestore.erp.payables.repository.SupplierBillPaymentRepository;
 import com.hardwarestore.erp.payables.repository.SupplierBillRepository;
+import com.hardwarestore.erp.payables.repository.SupplierCreditApplicationRepository;
+import com.hardwarestore.erp.payment.service.PaymentAccountingService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,6 +39,12 @@ class SupplierBillPaymentServiceTest {
     @Mock
     private AppUserRepository userRepository;
 
+    @Mock
+    private PaymentAccountingService paymentAccountingService;
+
+    @Mock
+    private SupplierCreditApplicationRepository creditApplicationRepository;
+
     private SupplierBillPaymentService service;
     private SupplierBill bill;
     private AppUser user;
@@ -49,7 +57,9 @@ class SupplierBillPaymentServiceTest {
         service = new SupplierBillPaymentService(
                 billRepository,
                 paymentRepository,
-                userRepository);
+                creditApplicationRepository,
+                userRepository,
+                paymentAccountingService);
 
         bill = instantiate(SupplierBill.class);
         setField(bill, "id", billId);
@@ -77,6 +87,9 @@ class SupplierBillPaymentServiceTest {
         when(paymentRepository.saveAndFlush(any(SupplierBillPayment.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
+        when(creditApplicationRepository.sumAppliedAmountByBillId(billId))
+                .thenReturn(new BigDecimal("0.00"));
+
         SupplierBillPaymentRequest request =
                 new SupplierBillPaymentRequest(
                         new BigDecimal("100.00"),
@@ -88,13 +101,22 @@ class SupplierBillPaymentServiceTest {
                 billId, request, userId.toString());
 
         assertNotNull(response);
-        verify(paymentRepository).saveAndFlush(any(SupplierBillPayment.class));
+
+        var paymentCaptor =
+                org.mockito.ArgumentCaptor.forClass(SupplierBillPayment.class);
+
+        verify(paymentRepository).saveAndFlush(paymentCaptor.capture());
+        verify(paymentAccountingService)
+                .postSupplierBillPayment(paymentCaptor.getValue());
     }
 
     @Test
     void rejectsPaymentGreaterThanOutstandingBalance() {
         when(paymentRepository.sumAmountBySupplierBillId(billId))
                 .thenReturn(new BigDecimal("200.00"));
+
+        when(creditApplicationRepository.sumAppliedAmountByBillId(billId))
+                .thenReturn(new BigDecimal("0.00"));
 
         SupplierBillPaymentRequest request =
                 new SupplierBillPaymentRequest(
@@ -111,6 +133,32 @@ class SupplierBillPaymentServiceTest {
         verify(paymentRepository, never())
                 .saveAndFlush(any(SupplierBillPayment.class));
         verify(userRepository, never()).findById(any());
+        verifyNoInteractions(paymentAccountingService);
+    }
+
+    @Test
+    void rejectsCashPaymentThatExceedsBalanceAfterSupplierCredit() {
+        when(paymentRepository.sumAmountBySupplierBillId(billId))
+                .thenReturn(new BigDecimal("200.00"));
+
+        when(creditApplicationRepository.sumAppliedAmountByBillId(billId))
+                .thenReturn(new BigDecimal("150.00"));
+
+        SupplierBillPaymentRequest request =
+                new SupplierBillPaymentRequest(
+                        new BigDecimal("150.01"),
+                        "UPI",
+                        "PAY-AFTER-CREDIT",
+                        Instant.parse("2026-11-27T10:00:00Z"));
+
+        assertThrows(
+                ResourceConflictException.class,
+                () -> service.recordPayment(billId, request, userId.toString()));
+
+        verify(paymentRepository, never())
+                .saveAndFlush(any(SupplierBillPayment.class));
+
+        verifyNoInteractions(paymentAccountingService);
     }
 
     private static <T> T instantiate(Class<T> type) throws Exception {

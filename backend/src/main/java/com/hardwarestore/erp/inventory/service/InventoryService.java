@@ -401,6 +401,294 @@ public class InventoryService {
         movementRepository.flush();
     }
 
+    @Transactional
+    public List<SupplierReturnCost> dispatchSupplierReturnAllocations(
+            List<SupplierReturnAllocation> allocations,
+            UUID supplierReturnId,
+            String notes,
+            String userId
+    ) {
+        if (allocations == null || allocations.isEmpty()) {
+            throw new ResourceConflictException(
+                    "A supplier return must contain at least one warehouse allocation"
+            );
+        }
+
+        if (supplierReturnId == null) {
+            throw new ResourceConflictException("Supplier return ID is required");
+        }
+
+        UUID createdBy;
+        try {
+            createdBy = UUID.fromString(userId);
+        } catch (IllegalArgumentException | NullPointerException exception) {
+            throw new ResourceConflictException("Authenticated user ID is invalid");
+        }
+
+        appUserRepository.findById(createdBy)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Authenticated user not found"
+                ));
+
+        java.util.Set<String> allocationKeys = new java.util.HashSet<>();
+
+        for (SupplierReturnAllocation allocation : allocations) {
+            if (allocation == null
+                    || allocation.productId() == null
+                    || allocation.warehouseId() == null
+                    || allocation.quantity() == null) {
+                throw new ResourceConflictException(
+                        "Every supplier return allocation must specify product, warehouse and quantity"
+                );
+            }
+
+            if (allocation.quantity().signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Supplier return quantities must be greater than zero"
+                );
+            }
+
+            String key = allocation.productId() + ":" + allocation.warehouseId();
+
+            if (!allocationKeys.add(key)) {
+                throw new ResourceConflictException(
+                        "A product cannot have duplicate allocations to the same warehouse in one supplier return"
+                );
+            }
+        }
+
+        List<UUID> warehouseIds = allocations.stream()
+                .map(SupplierReturnAllocation::warehouseId)
+                .distinct()
+                .sorted()
+                .toList();
+
+        List<UUID> productIds = allocations.stream()
+                .map(SupplierReturnAllocation::productId)
+                .distinct()
+                .sorted()
+                .toList();
+
+        Map<UUID, Warehouse> warehouses = new java.util.LinkedHashMap<>();
+
+        for (UUID warehouseId : warehouseIds) {
+            Warehouse warehouse = warehouseRepository.findByIdForUpdate(warehouseId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Warehouse not found: " + warehouseId
+                    ));
+
+            if (!warehouse.isActive()) {
+                throw new ResourceConflictException(
+                        "Warehouse " + warehouse.getCode()
+                                + " is inactive. Activate it before processing supplier returns."
+                );
+            }
+
+            warehouses.put(warehouseId, warehouse);
+        }
+
+        Map<UUID, Product> products = new java.util.LinkedHashMap<>();
+
+        for (UUID productId : productIds) {
+            Product product = productRepository.findActiveByIdForUpdate(productId)
+                    .orElseThrow(() -> new ResourceNotFoundException(
+                            "Active product not found: " + productId
+                    ));
+
+            products.put(productId, product);
+        }
+
+        Map<UUID, BigDecimal> totalsByProduct = new java.util.LinkedHashMap<>();
+
+        for (SupplierReturnAllocation allocation : allocations) {
+            Product product = products.get(allocation.productId());
+
+            BigDecimal quantity;
+
+            try {
+                quantity = allocation.quantity().setScale(
+                        product.getUom().getQuantityScale(),
+                        RoundingMode.UNNECESSARY
+                );
+            } catch (ArithmeticException exception) {
+                throw new ResourceConflictException(
+                        "Return quantity for " + product.getSku()
+                                + " exceeds the precision allowed for "
+                                + product.getUom().getCode()
+                );
+            }
+
+            if (quantity.signum() <= 0) {
+                throw new ResourceConflictException(
+                        "Return quantity must be greater than zero for "
+                                + product.getSku()
+                );
+            }
+
+            totalsByProduct.merge(
+                    product.getId(),
+                    quantity,
+                    BigDecimal::add
+            );
+        }
+
+        Map<UUID, InventoryBalance> balances = new java.util.LinkedHashMap<>();
+
+        for (UUID productId : productIds) {
+            InventoryBalance balance = balanceRepository.findByProductIdForUpdate(productId)
+                    .orElseThrow(() -> new ResourceConflictException(
+                            "Inventory balance is missing for product "
+                                    + products.get(productId).getSku()
+                    ));
+
+            balances.put(productId, balance);
+        }
+
+        List<WarehouseStockId> stockIds = allocations.stream()
+                .map(allocation -> new WarehouseStockId(
+                        allocation.warehouseId(),
+                        allocation.productId()
+                ))
+                .distinct()
+                .sorted(
+                        java.util.Comparator
+                                .comparing(WarehouseStockId::getWarehouseId)
+                                .thenComparing(WarehouseStockId::getProductId)
+                )
+                .toList();
+
+        Map<WarehouseStockId, WarehouseStock> stocks =
+                new java.util.LinkedHashMap<>();
+
+        for (WarehouseStockId stockId : stockIds) {
+            WarehouseStock stock = warehouseStockRepository.findByIdForUpdate(stockId)
+                    .orElseThrow(() -> new ResourceConflictException(
+                            "No stock record exists for product "
+                                    + products.get(stockId.getProductId()).getSku()
+                                    + " in warehouse "
+                                    + warehouses.get(stockId.getWarehouseId()).getCode()
+                    ));
+
+            if (!stock.isCostInitialized()) {
+                throw new ResourceConflictException(
+                        "Warehouse stock cost is not initialized for product "
+                                + products.get(stockId.getProductId()).getSku()
+                                + " in warehouse "
+                                + warehouses.get(stockId.getWarehouseId()).getCode()
+                );
+            }
+
+            stocks.put(stockId, stock);
+        }
+
+        // Protect stock reserved in MAIN before processing supplier returns.
+        for (UUID productId : productIds) {
+            BigDecimal mainReturn = allocations.stream()
+                    .filter(a -> a.productId().equals(productId))
+                    .filter(a -> "MAIN".equals(
+                            warehouses.get(a.warehouseId()).getCode()
+                    ))
+                    .map(a -> a.quantity().setScale(
+                            products.get(productId).getUom().getQuantityScale(),
+                            RoundingMode.UNNECESSARY
+                    ))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            if (mainReturn.signum() > 0) {
+                Warehouse main = warehouses.values().stream()
+                        .filter(w -> "MAIN".equals(w.getCode()))
+                        .findFirst()
+                        .orElseThrow();
+
+                WarehouseStock mainStock = stocks.get(
+                        new WarehouseStockId(main.getId(), productId)
+                );
+
+                if (mainStock.getQuantityOnHand()
+                        .subtract(mainReturn)
+                        .compareTo(balances.get(productId).getQuantityReserved()) < 0) {
+                    throw new ResourceConflictException(
+                            "Supplier return from MAIN would reduce "
+                                    + products.get(productId).getSku()
+                                    + " below its reserved quantity. Move the reservation "
+                                    + "or dispatch stock from another warehouse."
+                    );
+                }
+            }
+        }
+
+        List<SupplierReturnCost> results = new java.util.ArrayList<>();
+
+        for (SupplierReturnAllocation allocation : allocations) {
+            Product product = products.get(allocation.productId());
+            Warehouse warehouse = warehouses.get(allocation.warehouseId());
+
+            WarehouseStock stock = stocks.get(new WarehouseStockId(
+                    allocation.warehouseId(),
+                    allocation.productId()
+            ));
+
+            BigDecimal quantity = allocation.quantity().setScale(
+                    product.getUom().getQuantityScale(),
+                    RoundingMode.UNNECESSARY
+            );
+
+            BigDecimal unitCost;
+
+            try {
+                unitCost = stock.issue(quantity);
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                throw new ResourceConflictException(
+                        "Unable to return " + product.getSku()
+                                + " from warehouse " + warehouse.getCode()
+                                + ": " + exception.getMessage()
+                );
+            }
+
+            BigDecimal lineCost = quantity.multiply(unitCost)
+                    .setScale(4, RoundingMode.HALF_UP);
+
+            movementRepository.save(StockMovement.create(
+                    product,
+                    warehouse,
+                    "OUT",
+                    quantity.negate(),
+                    "SUPPLIER_RETURN",
+                    supplierReturnId,
+                    notes,
+                    createdBy,
+                    unitCost
+            ));
+
+            results.add(new SupplierReturnCost(
+                    product.getId(),
+                    warehouse.getId(),
+                    quantity,
+                    unitCost,
+                    lineCost
+            ));
+        }
+
+        for (UUID productId : productIds) {
+            try {
+                balances.get(productId).applyChange(
+                        totalsByProduct.get(productId).negate()
+                );
+            } catch (IllegalArgumentException | IllegalStateException exception) {
+                throw new ResourceConflictException(
+                        "Unable to update global inventory for "
+                                + products.get(productId).getSku()
+                                + ": " + exception.getMessage()
+                );
+            }
+        }
+
+        warehouseStockRepository.flush();
+        balanceRepository.flush();
+        movementRepository.flush();
+
+        return results;
+    }
 
 
     private MovementResult processMovement(

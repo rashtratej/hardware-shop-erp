@@ -1,6 +1,7 @@
 package com.hardwarestore.erp.purchase.service;
 
 import com.hardwarestore.erp.auth.entity.AppUser;
+import com.hardwarestore.erp.purchase.service.GoodsReceiptAccountingService;
 import com.hardwarestore.erp.auth.repository.AppUserRepository;
 import com.hardwarestore.erp.catalogue.entity.Product;
 import com.hardwarestore.erp.catalogue.entity.UnitOfMeasurement;
@@ -43,6 +44,8 @@ class GoodsReceiptServiceTest {
     @Mock
     private GoodsReceiptItemRepository goodsReceiptItemRepository;
     @Mock
+    private GoodsReceiptAccountingService goodsReceiptAccountingService;
+    @Mock
     private GoodsReceiptItemWarehouseAllocationRepository allocationRepository;
     @Mock
     private WarehouseRepository warehouseRepository;
@@ -77,7 +80,8 @@ class GoodsReceiptServiceTest {
                 allocationRepository,
                 warehouseRepository,
                 inventoryService,
-                appUserRepository
+                appUserRepository,
+                goodsReceiptAccountingService
         );
 
         order = mock(PurchaseOrder.class);

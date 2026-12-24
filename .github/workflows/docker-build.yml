@@ -1,0 +1,39 @@
+name: Docker Build Validation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Docker Images
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend image
+        run: |
+          docker build \
+            --tag hardware-shop-erp-backend:ci \
+            --file backend/Dockerfile \
+            backend
+
+      - name: Build frontend image
+        run: |
+          docker build \
+            --tag hardware-shop-erp-frontend:ci \
+            --file frontend/Dockerfile \
+            frontend

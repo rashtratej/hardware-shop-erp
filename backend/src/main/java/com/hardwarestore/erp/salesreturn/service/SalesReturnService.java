@@ -23,6 +23,7 @@ import com.hardwarestore.erp.salesreturn.repository.CreditNoteLineRepository;
 import com.hardwarestore.erp.salesreturn.repository.CreditNoteApplicationRepository;
 import com.hardwarestore.erp.salesreturn.repository.SalesReturnLineRepository;
 import com.hardwarestore.erp.salesreturn.repository.SalesReturnRepository;
+import com.hardwarestore.erp.salesreturn.service.CreditNoteAccountingService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -58,6 +59,7 @@ public class SalesReturnService {
     private final CreditNoteRepository creditNoteRepository;
     private final CreditNoteLineRepository creditNoteLineRepository;
     private final CreditNoteApplicationRepository creditNoteApplicationRepository;
+    private final CreditNoteAccountingService creditNoteAccountingService;
 
     public SalesReturnService(
             InvoiceRepository invoiceRepository,
@@ -71,7 +73,8 @@ public class SalesReturnService {
             PaymentAllocationRepository paymentAllocationRepository,
             CreditNoteRepository creditNoteRepository,
             CreditNoteLineRepository creditNoteLineRepository,
-            CreditNoteApplicationRepository creditNoteApplicationRepository
+            CreditNoteApplicationRepository creditNoteApplicationRepository,
+            CreditNoteAccountingService creditNoteAccountingService
     ) {
         this.invoiceRepository = invoiceRepository;
         this.invoiceLineRepository = invoiceLineRepository;
@@ -85,6 +88,7 @@ public class SalesReturnService {
         this.creditNoteRepository = creditNoteRepository;
         this.creditNoteLineRepository = creditNoteLineRepository;
         this.creditNoteApplicationRepository = creditNoteApplicationRepository;
+        this.creditNoteAccountingService = creditNoteAccountingService;
     }
 
     @Transactional(readOnly = true)
@@ -485,6 +489,8 @@ public class SalesReturnService {
                 .toList();
 
         creditNoteLineRepository.saveAllAndFlush(creditNoteLines);
+
+        creditNoteAccountingService.postCreditNote(creditNote);
 
         // Sort product IDs to keep inventory lock ordering deterministic.
         List<SalesReturnLine> restockLines = lines.stream()

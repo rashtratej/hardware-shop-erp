@@ -50,6 +50,9 @@ class GoodsReceiptRollbackIntegrationTest {
     @MockitoBean
     private InventoryService inventoryService;
 
+    @MockitoBean
+    private GoodsReceiptAccountingService goodsReceiptAccountingService;
+
     @Test
     void create_rollsBackReceiptAndPurchaseOrderChanges_whenInventoryPostingFails() {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);

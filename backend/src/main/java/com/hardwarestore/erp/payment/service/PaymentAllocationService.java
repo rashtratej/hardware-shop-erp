@@ -34,19 +34,22 @@ public class PaymentAllocationService {
     private final InvoiceRepository invoiceRepository;
     private final InvoicePaymentRepository invoicePaymentRepository;
     private final CreditNoteApplicationRepository creditNoteApplicationRepository;
+    private final PaymentAccountingService paymentAccountingService;
 
     public PaymentAllocationService(
             CustomerPaymentRepository paymentRepository,
             PaymentAllocationRepository allocationRepository,
             InvoiceRepository invoiceRepository,
             InvoicePaymentRepository invoicePaymentRepository,
-            CreditNoteApplicationRepository creditNoteApplicationRepository
+            CreditNoteApplicationRepository creditNoteApplicationRepository,
+            PaymentAccountingService paymentAccountingService
     ) {
         this.paymentRepository = paymentRepository;
         this.allocationRepository = allocationRepository;
         this.invoiceRepository = invoiceRepository;
         this.invoicePaymentRepository = invoicePaymentRepository;
         this.creditNoteApplicationRepository = creditNoteApplicationRepository;
+        this.paymentAccountingService = paymentAccountingService;
     }
 
     @Transactional
@@ -167,8 +170,14 @@ public class PaymentAllocationService {
             ));
         }
 
-        return allocationRepository.saveAllAndFlush(allocations)
-                .stream()
+        List<PaymentAllocation> savedAllocations =
+                allocationRepository.saveAllAndFlush(allocations);
+
+        for (PaymentAllocation allocation : savedAllocations) {
+            paymentAccountingService.postReceiptAllocation(allocation);
+        }
+
+        return savedAllocations.stream()
                 .map(this::toResponse)
                 .toList();
     }

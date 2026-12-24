@@ -13,6 +13,7 @@ public record SupplierStatementResponse(
         BigDecimal openingBalance,
         BigDecimal totalBilled,
         BigDecimal totalPaid,
+        BigDecimal totalCredited,
         BigDecimal closingBalance,
         List<StatementLine> transactions
 ) {

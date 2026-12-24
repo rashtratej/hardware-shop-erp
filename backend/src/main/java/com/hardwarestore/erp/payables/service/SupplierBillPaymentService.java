@@ -11,6 +11,7 @@ import com.hardwarestore.erp.payables.entity.SupplierBill;
 import com.hardwarestore.erp.payables.entity.SupplierBillPayment;
 import com.hardwarestore.erp.payables.repository.SupplierBillPaymentRepository;
 import com.hardwarestore.erp.payables.repository.SupplierBillRepository;
+import com.hardwarestore.erp.payment.service.PaymentAccountingService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,6 +20,7 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import com.hardwarestore.erp.payables.repository.SupplierCreditApplicationRepository;
 
 @Service
 public class SupplierBillPaymentService {
@@ -26,14 +28,20 @@ public class SupplierBillPaymentService {
     private final SupplierBillRepository billRepository;
     private final SupplierBillPaymentRepository paymentRepository;
     private final AppUserRepository userRepository;
+    private final PaymentAccountingService paymentAccountingService;
+    private final SupplierCreditApplicationRepository creditApplicationRepository;
 
     public SupplierBillPaymentService(
             SupplierBillRepository billRepository,
             SupplierBillPaymentRepository paymentRepository,
-            AppUserRepository userRepository) {
+            SupplierCreditApplicationRepository creditApplicationRepository,
+            AppUserRepository userRepository,
+            PaymentAccountingService paymentAccountingService) {
         this.billRepository = billRepository;
         this.paymentRepository = paymentRepository;
+        this.creditApplicationRepository = creditApplicationRepository;
         this.userRepository = userRepository;
+        this.paymentAccountingService = paymentAccountingService;
     }
 
     @Transactional
@@ -55,8 +63,11 @@ public class SupplierBillPaymentService {
                 .setScale(2, RoundingMode.UNNECESSARY);
 
         BigDecimal paid = paid(billId);
-        BigDecimal outstanding = bill.getGrandTotal().subtract(paid);
-
+        BigDecimal credited = credited(billId);
+        BigDecimal outstanding = bill.getGrandTotal()
+                .subtract(paid)
+                .subtract(credited)
+                .max(BigDecimal.ZERO);
         if (amount.compareTo(outstanding) > 0) {
             throw new ResourceConflictException(
                     "Payment exceeds outstanding balance: " + outstanding);
@@ -86,7 +97,12 @@ public class SupplierBillPaymentService {
                 request.paidAt() == null ? Instant.now() : request.paidAt(),
                 user);
 
-        return toResponse(paymentRepository.saveAndFlush(payment));
+        SupplierBillPayment savedPayment =
+                paymentRepository.saveAndFlush(payment);
+
+        paymentAccountingService.postSupplierBillPayment(savedPayment);
+
+        return toResponse(savedPayment);
     }
 
     @Transactional(readOnly = true)
@@ -96,10 +112,17 @@ public class SupplierBillPaymentService {
                         "Supplier bill not found: " + billId));
 
         BigDecimal paid = paid(billId);
+        BigDecimal credited = credited(billId);
         BigDecimal total = bill.getGrandTotal();
-        BigDecimal outstanding = total.subtract(paid);
 
-        String paymentStatus = paid.signum() == 0 ? "UNPAID"
+        BigDecimal outstanding = total
+                .subtract(paid)
+                .subtract(credited)
+                .max(BigDecimal.ZERO);
+
+        BigDecimal settled = paid.add(credited);
+
+        String paymentStatus = settled.signum() == 0 ? "UNPAID"
                 : outstanding.signum() == 0 ? "PAID" : "PARTIALLY_PAID";
 
         return new SupplierBillBalanceResponse(
@@ -113,6 +136,7 @@ public class SupplierBillPaymentService {
                 paymentStatus,
                 total,
                 paid,
+                credited,
                 outstanding);
     }
 
@@ -134,6 +158,12 @@ public class SupplierBillPaymentService {
         return paymentRepository.sumAmountBySupplierBillId(billId)
                 .setScale(2, RoundingMode.HALF_UP);
     }
+
+    private BigDecimal credited(UUID billId) {
+        return creditApplicationRepository.sumAppliedAmountByBillId(billId)
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
 
     private SupplierBillPaymentResponse toResponse(
             SupplierBillPayment payment) {

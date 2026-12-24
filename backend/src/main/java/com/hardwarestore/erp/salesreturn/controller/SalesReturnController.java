@@ -22,7 +22,7 @@ public class SalesReturnController {
     }
 
     @PostMapping("/{id}/approve")
-    @PreAuthorize("hasAnyRole('ADMIN', 'STAFF')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ApiResponse<SalesReturnResponse>> approve(
             @PathVariable java.util.UUID id,
             Authentication authentication

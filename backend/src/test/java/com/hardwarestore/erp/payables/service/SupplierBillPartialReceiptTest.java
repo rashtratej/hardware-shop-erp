@@ -1,5 +1,6 @@
 package com.hardwarestore.erp.payables.service;
 
+import com.hardwarestore.erp.accounting.repository.ShopSettingsRepository;
 import com.hardwarestore.erp.auth.entity.AppUser;
 import com.hardwarestore.erp.auth.repository.AppUserRepository;
 import com.hardwarestore.erp.common.exception.ResourceConflictException;
@@ -8,6 +9,7 @@ import com.hardwarestore.erp.payables.dto.SupplierBillLineRequest;
 import com.hardwarestore.erp.payables.entity.SupplierBill;
 import com.hardwarestore.erp.payables.repository.SupplierBillItemRepository;
 import com.hardwarestore.erp.payables.repository.SupplierBillRepository;
+import com.hardwarestore.erp.payables.repository.SupplierReturnLineRepository;
 import com.hardwarestore.erp.purchase.entity.GoodsReceipt;
 import com.hardwarestore.erp.purchase.entity.GoodsReceiptItem;
 import com.hardwarestore.erp.purchase.entity.PurchaseOrder;
@@ -45,6 +47,15 @@ class SupplierBillPartialReceiptTest {
     @Mock
     private SupplierBillItemRepository billItemRepository;
 
+    @Mock
+    private ShopSettingsRepository shopSettingsRepository;
+
+    @Mock
+    private SupplierBillAccountingService supplierBillAccountingService;
+
+    @Mock
+    private SupplierReturnLineRepository supplierReturnLineRepository;
+
     private SupplierBillService service;
 
     private final UUID supplierId = UUID.randomUUID();
@@ -62,7 +73,10 @@ class SupplierBillPartialReceiptTest {
                 userRepository,
                 receiptItemRepository,
                 billRepository,
-                billItemRepository);
+                billItemRepository,
+                shopSettingsRepository,
+                supplierBillAccountingService,
+                supplierReturnLineRepository);
 
         supplier = mock(Supplier.class);
         when(supplier.getId()).thenReturn(supplierId);

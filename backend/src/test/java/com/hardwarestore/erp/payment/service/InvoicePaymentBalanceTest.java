@@ -1,6 +1,7 @@
 package com.hardwarestore.erp.payment.service;
 
 import com.hardwarestore.erp.common.exception.ResourceConflictException;
+import com.hardwarestore.erp.auth.entity.AppUser;
 import com.hardwarestore.erp.invoice.entity.Invoice;
 import com.hardwarestore.erp.invoice.repository.InvoiceRepository;
 import com.hardwarestore.erp.payment.dto.InvoiceBalanceResponse;
@@ -42,6 +43,9 @@ class InvoicePaymentBalanceTest {
     @Mock
     private AppUserRepository userRepository;
 
+    @Mock
+    private PaymentAccountingService paymentAccountingService;
+
     @InjectMocks
     private InvoicePaymentService service;
 
@@ -54,6 +58,7 @@ class InvoicePaymentBalanceTest {
 
         invoice = mock(Invoice.class);
         lenient().when(invoice.getGrandTotal()).thenReturn(new BigDecimal("500.00"));
+        lenient().when(invoice.getDocumentStatus()).thenReturn("ISSUED");
         lenient().when(invoice.getInvoiceNumber()).thenReturn("INV-TEST-001");
 
         lenient().when(invoiceRepository.findById(invoiceId))
@@ -149,6 +154,28 @@ class InvoicePaymentBalanceTest {
     }
 
     @Test
+    void postsAccountingAfterSuccessfulDirectInvoicePayment() {
+        UUID userId = UUID.randomUUID();
+        AppUser user = mock(AppUser.class);
+
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(paymentRepository.saveAndFlush(any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        PaymentRequest request = new PaymentRequest(
+                new BigDecimal("100.00"),
+                "CASH",
+                null,
+                null
+        );
+
+        service.recordPayment(invoiceId, request, userId.toString());
+
+        verify(paymentRepository).saveAndFlush(any());
+        verify(paymentAccountingService).postInvoicePayment(any());
+    }
+
+    @Test
     void rejectsCashPaymentAboveBalanceAfterCreditApplications() {
         lenient().when(
                 creditNoteApplicationRepository.sumAppliedByInvoiceId(invoiceId)
@@ -165,6 +192,7 @@ class InvoicePaymentBalanceTest {
                 ResourceConflictException.class,
                 () -> service.recordPayment(invoiceId, request, UUID.randomUUID().toString())
         );
+        verify(paymentAccountingService, never()).postInvoicePayment(any());
     }
 
     private void assertMoney(String expected, BigDecimal actual) {

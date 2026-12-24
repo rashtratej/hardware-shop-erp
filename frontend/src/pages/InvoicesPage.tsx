@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { AxiosError } from 'axios'
 import {
   AlertCircle,
+  Ban,
   ChevronLeft,
   ChevronRight,
   Eye,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import type { ApiResponse } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 import './InvoicesPage.css'
 
 interface Page<T> {
@@ -116,6 +118,7 @@ const getErrorMessage = (error: unknown): string => {
 }
 
 export default function InvoicesPage() {
+  const { user } = useAuth()
   const [page, setPage] = useState(0)
   const [pageData, setPageData] = useState<Page<InvoiceListItem> | null>(null)
   const [invoices, setInvoices] = useState<InvoiceListItem[]>([])
@@ -125,6 +128,7 @@ export default function InvoicesPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [issuingOrderId, setIssuingOrderId] = useState('')
+  const [voidingInvoiceId, setVoidingInvoiceId] = useState('')
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
@@ -216,6 +220,59 @@ export default function InvoicesPage() {
       setError(getErrorMessage(requestError))
     } finally {
       setIssuingOrderId('')
+    }
+  }
+
+  const voidInvoice = async () => {
+    if (
+      user?.role !== 'ADMIN' ||
+      !selectedInvoice ||
+      selectedInvoice.documentStatus !== 'ISSUED'
+    ) {
+      return
+    }
+
+    const enteredReason = window.prompt(
+      `Enter the reason for voiding invoice ${selectedInvoice.invoiceNumber}:`,
+    )
+
+    if (enteredReason === null) return
+
+    const reason = enteredReason.trim()
+
+    if (!reason) {
+      setDetailError('A reason is required to void an invoice.')
+      return
+    }
+
+    if (reason.length > 500) {
+      setDetailError('Void reason cannot exceed 500 characters.')
+      return
+    }
+
+    const accepted = window.confirm(
+      `Void invoice ${selectedInvoice.invoiceNumber}? This action will also post the accounting reversal when applicable.`,
+    )
+
+    if (!accepted) return
+
+    setVoidingInvoiceId(selectedInvoice.id)
+    setDetailError('')
+    setNotice('')
+
+    try {
+      const response = await api.post<ApiResponse<Invoice>>(
+        `/invoices/${selectedInvoice.id}/void`,
+        { reason },
+      )
+
+      setSelectedInvoice(response.data.data)
+      setNotice(`Invoice ${response.data.data.invoiceNumber} voided successfully.`)
+      await loadInvoices()
+    } catch (requestError) {
+      setDetailError(getErrorMessage(requestError))
+    } finally {
+      setVoidingInvoiceId('')
     }
   }
 
@@ -413,6 +470,21 @@ export default function InvoicesPage() {
             <div className="invoice-modal-toolbar">
               <h2>Invoice details</h2>
               <div className="invoice-modal-actions">
+                {selectedInvoice && user?.role === 'ADMIN' &&
+                  selectedInvoice.documentStatus === 'ISSUED' && (
+                    <button
+                      className="button button-secondary button-small"
+                      disabled={voidingInvoiceId === selectedInvoice.id}
+                      onClick={() => void voidInvoice()}
+                    >
+                      {voidingInvoiceId === selectedInvoice.id ? (
+                        <LoaderCircle className="spin" size={15} />
+                      ) : (
+                        <Ban size={15} />
+                      )}
+                      Void invoice
+                    </button>
+                  )}
                 {selectedInvoice && (
                   <button
                     className="button button-primary button-small"

@@ -2,6 +2,8 @@ package com.hardwarestore.erp.report.ap.service;
 
 import com.hardwarestore.erp.payables.entity.SupplierBill;
 import com.hardwarestore.erp.payables.entity.SupplierBillPayment;
+import com.hardwarestore.erp.payables.entity.SupplierCredit;
+import com.hardwarestore.erp.payables.entity.SupplierCreditApplication;
 import com.hardwarestore.erp.report.ap.dto.SupplierStatementResponse;
 import com.hardwarestore.erp.supplier.entity.Supplier;
 import jakarta.persistence.EntityManager;
@@ -68,33 +70,85 @@ class ApReportStatementBoundaryTest {
                 .thenReturn(List.of(
                         paymentBefore, paymentOnStart, paymentOnEnd));
 
+        SupplierCredit credit = mock(SupplierCredit.class);
+        when(credit.getCreditNumber()).thenReturn("SCN-001");
+
+        SupplierCreditApplication creditBefore = creditApplication(
+                credit, "10.00", "2026-11-05T12:00:00Z");
+
+        SupplierCreditApplication creditOnStart = creditApplication(
+                credit, "20.00", "2026-11-10T12:00:00Z");
+
+        SupplierCreditApplication creditOnEnd = creditApplication(
+                credit, "30.00", "2026-11-20T12:00:00Z");
+
+        TypedQuery<SupplierCreditApplication> applicationQuery =
+                mock(TypedQuery.class);
+
+        when(entityManager.createQuery(
+                anyString(), eq(SupplierCreditApplication.class)))
+                .thenReturn(applicationQuery);
+
+        when(applicationQuery.setParameter(anyString(), any()))
+                .thenReturn(applicationQuery);
+
+        when(applicationQuery.getResultList())
+                .thenReturn(List.of(
+                        creditBefore, creditOnStart, creditOnEnd));
+
         SupplierStatementResponse response = service.getSupplierStatement(
                 supplierId,
                 LocalDate.of(2026, 11, 10),
                 LocalDate.of(2026, 11, 20));
 
-        assertMoney("70.00", response.openingBalance());
+        assertMoney("60.00", response.openingBalance());
         assertMoney("500.00", response.totalBilled());
         assertMoney("90.00", response.totalPaid());
-        assertMoney("480.00", response.closingBalance());
+        assertMoney("50.00", response.totalCredited());
+        assertMoney("420.00", response.closingBalance());
 
-        assertEquals(4, response.transactions().size());
+        assertEquals(6, response.transactions().size());
 
         assertEquals("BILL", response.transactions().get(0).type());
         assertEquals("B-START", response.transactions().get(0).reference());
-        assertMoney("270.00", response.transactions().get(0).balance());
+        assertMoney("260.00", response.transactions().get(0).balance());
 
         assertEquals("PAYMENT", response.transactions().get(1).type());
         assertEquals("P-START", response.transactions().get(1).reference());
-        assertMoney("230.00", response.transactions().get(1).balance());
+        assertMoney("220.00", response.transactions().get(1).balance());
 
-        assertEquals("BILL", response.transactions().get(2).type());
-        assertEquals("B-END", response.transactions().get(2).reference());
-        assertMoney("530.00", response.transactions().get(2).balance());
+        assertEquals("CREDIT_APPLIED", response.transactions().get(2).type());
+        assertEquals("SCN-001", response.transactions().get(2).reference());
+        assertMoney("20.00", response.transactions().get(2).credit());
+        assertMoney("200.00", response.transactions().get(2).balance());
 
-        assertEquals("PAYMENT", response.transactions().get(3).type());
-        assertEquals("P-END", response.transactions().get(3).reference());
-        assertMoney("480.00", response.transactions().get(3).balance());
+        assertEquals("BILL", response.transactions().get(3).type());
+        assertEquals("B-END", response.transactions().get(3).reference());
+        assertMoney("500.00", response.transactions().get(3).balance());
+
+        assertEquals("PAYMENT", response.transactions().get(4).type());
+        assertEquals("P-END", response.transactions().get(4).reference());
+        assertMoney("450.00", response.transactions().get(4).balance());
+
+        assertEquals("CREDIT_APPLIED", response.transactions().get(5).type());
+        assertEquals("SCN-001", response.transactions().get(5).reference());
+        assertMoney("30.00", response.transactions().get(5).credit());
+        assertMoney("420.00", response.transactions().get(5).balance());
+    }
+
+    private static SupplierCreditApplication creditApplication(
+            SupplierCredit credit,
+            String amount,
+            String appliedAt
+    ) {
+        SupplierCreditApplication application =
+                mock(SupplierCreditApplication.class);
+
+        when(application.getSupplierCredit()).thenReturn(credit);
+        when(application.getAmount()).thenReturn(new BigDecimal(amount));
+        when(application.getAppliedAt()).thenReturn(Instant.parse(appliedAt));
+
+        return application;
     }
 
     private static SupplierBill bill(

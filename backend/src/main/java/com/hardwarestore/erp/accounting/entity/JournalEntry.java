@@ -120,6 +120,38 @@ public class JournalEntry {
         return entry;
     }
 
+    public static JournalEntry createReversal(
+            String journalNumber,
+            LocalDate reversalDate,
+            String description,
+            AccountingPeriod accountingPeriod,
+            JournalEntry original,
+            AppUser createdBy
+    ) {
+        if (original == null
+                || original.getStatus() != JournalStatus.POSTED) {
+            throw new IllegalArgumentException(
+                    "Only a posted journal entry can be reversed."
+            );
+        }
+
+        JournalEntry reversal = create(
+                journalNumber,
+                reversalDate,
+                description,
+                accountingPeriod,
+                null,
+                null,
+                createdBy
+        );
+
+        // Set this before the initial INSERT. The database trigger
+        // prohibits changing reversal_of_id during DRAFT -> POSTED.
+        reversal.reversalOf = original;
+
+        return reversal;
+    }
+
     public void addLine(JournalLine line) {
         requireDraft();
 

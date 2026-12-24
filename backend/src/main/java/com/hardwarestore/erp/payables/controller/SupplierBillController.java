@@ -42,6 +42,7 @@ public class SupplierBillController {
                         "Supplier bill draft created", response));
     }
 
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/{billId}/issue")
     public ResponseEntity<ApiResponse<SupplierBillResponse>> issue(
             @PathVariable UUID billId) {

@@ -37,6 +37,8 @@ class CustomerPaymentServiceTest {
     private PaymentAllocationRepository allocationRepository;
     @Mock
     private AppUserRepository userRepository;
+    @Mock
+    private PaymentAccountingService paymentAccountingService;
 
     private CustomerPaymentService service;
 
@@ -53,7 +55,8 @@ class CustomerPaymentServiceTest {
                 customerRepository,
                 paymentRepository,
                 allocationRepository,
-                userRepository);
+                userRepository,
+                paymentAccountingService);
 
         customer = instantiate(Customer.class);
         setField(customer, "id", customerId);
@@ -92,6 +95,8 @@ class CustomerPaymentServiceTest {
         assertEquals(new BigDecimal("250.00"), response.unallocatedAmount());
 
         verify(paymentRepository).saveAndFlush(any(CustomerPayment.class));
+        verify(paymentAccountingService).postCustomerReceipt(
+                any(CustomerPayment.class));
     }
 
     @Test
@@ -108,6 +113,7 @@ class CustomerPaymentServiceTest {
 
         assertEquals(existing.getId(), response.id());
         verify(paymentRepository, never()).saveAndFlush(any());
+        verify(paymentAccountingService, never()).postCustomerReceipt(any());
         verify(customerRepository, never()).findById(any());
     }
 

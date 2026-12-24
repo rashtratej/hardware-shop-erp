@@ -27,17 +27,20 @@ public class CustomerPaymentService {
     private final CustomerPaymentRepository paymentRepository;
     private final PaymentAllocationRepository allocationRepository;
     private final AppUserRepository userRepository;
+    private final PaymentAccountingService paymentAccountingService;
 
     public CustomerPaymentService(
             CustomerRepository customerRepository,
             CustomerPaymentRepository paymentRepository,
             PaymentAllocationRepository allocationRepository,
-            AppUserRepository userRepository
+            AppUserRepository userRepository,
+            PaymentAccountingService paymentAccountingService
     ) {
         this.customerRepository = customerRepository;
         this.paymentRepository = paymentRepository;
         this.allocationRepository = allocationRepository;
         this.userRepository = userRepository;
+        this.paymentAccountingService = paymentAccountingService;
     }
 
     @Transactional
@@ -102,6 +105,8 @@ public class CustomerPaymentService {
         );
 
         payment = paymentRepository.saveAndFlush(payment);
+        paymentAccountingService.postCustomerReceipt(payment);
+
         return toResponse(payment);
     }
 

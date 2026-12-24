@@ -21,6 +21,7 @@ public record ApOverdueResponse(
             long daysOverdue,
             BigDecimal billTotal,
             BigDecimal paidAmount,
+            BigDecimal creditedAmount,
             BigDecimal outstanding
     ) {}
 }

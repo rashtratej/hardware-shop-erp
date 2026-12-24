@@ -84,7 +84,7 @@ export default function ReportsPage() {
           <p className="eyebrow">FINANCIAL REPORTS</p>
           <h1>Accounts Payable Aging</h1>
           <p className="page-description">
-            Outstanding supplier bills grouped by due date.
+            Outstanding supplier bills grouped by due date, after recorded cash payments and supplier credit applications.
           </p>
         </div>
 

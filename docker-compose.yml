@@ -1,22 +1,66 @@
-
 services:
   postgres:
     image: postgres:17-alpine
     container_name: hardware-erp-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${DB_NAME}
-      POSTGRES_USER: ${DB_USERNAME}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:?Set DB_NAME in root .env}
+      POSTGRES_USER: ${DB_ADMIN_USERNAME:?Set DB_ADMIN_USERNAME in root .env}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Set DB_ADMIN_PASSWORD in root .env}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
     volumes:
       - hardware_erp_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_NAME}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_ADMIN_USERNAME:?Set DB_ADMIN_USERNAME in root .env} -d ${DB_NAME}"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${DB_NAME:?Set DB_NAME in root .env}
+      DB_USERNAME: ${DB_USERNAME:?Set DB_USERNAME in root .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in root .env}
+      FLYWAY_USER: ${FLYWAY_USER:?Set FLYWAY_USER in root .env}
+      FLYWAY_PASSWORD: ${FLYWAY_PASSWORD:?Set FLYWAY_PASSWORD in root .env}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in root .env}
+      ERP_SELLER_NAME: ${ERP_SELLER_NAME:-}
+      ERP_SELLER_ADDRESS: ${ERP_SELLER_ADDRESS:-}
+      ERP_SELLER_STATE_CODE: ${ERP_SELLER_STATE_CODE:-}
+      ERP_SELLER_GSTIN: ${ERP_SELLER_GSTIN:-}
+      ERP_BOOTSTRAP_ADMIN_ENABLED: ${ERP_BOOTSTRAP_ADMIN_ENABLED:-false}
+      ERP_BOOTSTRAP_ADMIN_EMAIL: ${ERP_BOOTSTRAP_ADMIN_EMAIL:-}
+      ERP_BOOTSTRAP_ADMIN_DISPLAY_NAME: ${ERP_BOOTSTRAP_ADMIN_DISPLAY_NAME:-}
+      ERP_BOOTSTRAP_ADMIN_PASSWORD: ${ERP_BOOTSTRAP_ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:${FRONTEND_PORT:-8081}:80"
 
 volumes:
   hardware_erp_postgres_data:

@@ -65,6 +65,7 @@ public class CustomerPaymentController {
                 customerPaymentService.getReceipt(paymentId)));
     }
 
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/customer-receipts/{paymentId}/allocations")
     public ResponseEntity<ApiResponse<List<PaymentAllocationResponse>>> allocate(
             @PathVariable UUID paymentId,

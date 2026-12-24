@@ -50,6 +50,9 @@ class PaymentAllocationServiceTest {
     @Mock
     private CreditNoteApplicationRepository creditNoteApplicationRepository;
 
+    @Mock
+    private PaymentAccountingService paymentAccountingService;
+
     @InjectMocks
     private PaymentAllocationService service;
 
@@ -128,6 +131,8 @@ class PaymentAllocationServiceTest {
 
         verify(allocationRepository).saveAllAndFlush(captor.capture());
         assertEquals(1, captor.getValue().size());
+        verify(paymentAccountingService).postReceiptAllocation(
+                captor.getValue().get(0));
     }
 
     @Test
@@ -140,6 +145,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -154,6 +160,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -170,6 +177,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -184,6 +192,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -204,6 +213,7 @@ class PaymentAllocationServiceTest {
 
         verify(invoiceRepository, never()).findAllByIdForUpdate(anyList());
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -219,6 +229,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -234,6 +245,7 @@ class PaymentAllocationServiceTest {
 
         verify(invoiceRepository, never()).findAllByIdForUpdate(anyList());
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -250,6 +262,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     @Test
@@ -265,6 +278,7 @@ class PaymentAllocationServiceTest {
         );
 
         verify(allocationRepository, never()).saveAllAndFlush(anyList());
+        verify(paymentAccountingService, never()).postReceiptAllocation(any());
     }
 
     private PaymentAllocationRequest request(

@@ -2,6 +2,7 @@ package com.hardwarestore.erp.report.ap.service;
 
 import com.hardwarestore.erp.payables.entity.SupplierBill;
 import com.hardwarestore.erp.payables.entity.SupplierBillPayment;
+import com.hardwarestore.erp.payables.entity.SupplierCreditApplication;
 import com.hardwarestore.erp.report.ap.dto.ApAgingResponse;
 import com.hardwarestore.erp.report.ap.dto.SupplierStatementResponse;
 import com.hardwarestore.erp.supplier.entity.Supplier;
@@ -53,8 +54,12 @@ public class ApReportService {
 
         for (SupplierBill bill : bills) {
             BigDecimal paid = getPaid(bill.getId());
+            BigDecimal credited = getCredited(bill.getId());
             BigDecimal outstanding = money(
-                    bill.getGrandTotal().subtract(paid).max(ZERO)
+                    bill.getGrandTotal()
+                            .subtract(paid)
+                            .subtract(credited)
+                            .max(ZERO)
             );
 
             if (outstanding.signum() <= 0) {
@@ -173,9 +178,24 @@ public class ApReportService {
         .setParameter("endExclusive", endExclusive)
         .getResultList();
 
+        List<SupplierCreditApplication> applications =
+                entityManager.createQuery(
+                        "select a from SupplierCreditApplication a "
+                                + "join a.supplierBill b "
+                                + "where b.supplier.id = :supplierId "
+                                + "and b.status = 'ISSUED' "
+                                + "and a.appliedAt < :endExclusive "
+                                + "order by a.appliedAt asc",
+                        SupplierCreditApplication.class
+                )
+                .setParameter("supplierId", supplierId)
+                .setParameter("endExclusive", endExclusive)
+                .getResultList();
+
         BigDecimal opening = ZERO;
         BigDecimal totalBilled = ZERO;
         BigDecimal totalPaid = ZERO;
+        BigDecimal totalCredited = ZERO;
 
         List<StatementEntry> entries = new ArrayList<>();
 
@@ -226,6 +246,28 @@ public class ApReportService {
             }
         }
 
+        for (SupplierCreditApplication application : applications) {
+            LocalDate applicationDate = application.getAppliedAt()
+                    .atZone(ZoneOffset.UTC)
+                    .toLocalDate();
+
+            BigDecimal amount = money(application.getAmount());
+
+            if (from != null && applicationDate.isBefore(from)) {
+                opening = opening.subtract(amount);
+            } else {
+                entries.add(new StatementEntry(
+                        applicationDate,
+                        2,
+                        "CREDIT_APPLIED",
+                        application.getSupplierCredit().getCreditNumber(),
+                        ZERO,
+                        amount
+                ));
+                totalCredited = totalCredited.add(amount);
+            }
+        }
+
         entries.sort(
                 Comparator.comparing(StatementEntry::date)
                         .thenComparingInt(StatementEntry::sortOrder)
@@ -262,6 +304,7 @@ public class ApReportService {
                 money(opening),
                 money(totalBilled),
                 money(totalPaid),
+                money(totalCredited),
                 closing,
                 lines
         );
@@ -290,8 +333,9 @@ public class ApReportService {
             BigDecimal paid = money(getPaid(bill.getId()));
             BigDecimal billTotal = money(bill.getGrandTotal());
 
+            BigDecimal credited = money(getCredited(bill.getId()));
             BigDecimal outstanding = money(
-                    billTotal.subtract(paid).max(ZERO)
+                    billTotal.subtract(paid).subtract(credited).max(ZERO)
             );
 
             if (outstanding.signum() <= 0) {
@@ -314,6 +358,7 @@ public class ApReportService {
                             daysOverdue,
                             billTotal,
                             paid,
+                            credited,
                             outstanding
                     )
             );
@@ -436,6 +481,19 @@ public class ApReportService {
         .getSingleResult();
 
         return paid == null ? ZERO : paid;
+    }
+
+    private BigDecimal getCredited(UUID billId) {
+        BigDecimal credited = entityManager.createQuery(
+                "select coalesce(sum(a.amount), 0) "
+                        + "from SupplierCreditApplication a "
+                        + "where a.supplierBill.id = :billId",
+                BigDecimal.class
+        )
+        .setParameter("billId", billId)
+        .getSingleResult();
+
+        return credited == null ? ZERO : credited;
     }
 
     private BigDecimal money(BigDecimal value) {

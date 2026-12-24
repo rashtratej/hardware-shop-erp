@@ -27,18 +27,21 @@ public class InvoicePaymentService {
     private final PaymentAllocationRepository allocationRepository;
     private final AppUserRepository userRepository;
     private final CreditNoteApplicationRepository creditNoteApplicationRepository;
+    private final PaymentAccountingService paymentAccountingService;
 
     public InvoicePaymentService(
             InvoiceRepository invoiceRepository,
             InvoicePaymentRepository paymentRepository,
             PaymentAllocationRepository allocationRepository,
             AppUserRepository userRepository,
-            CreditNoteApplicationRepository creditNoteApplicationRepository) {
+            CreditNoteApplicationRepository creditNoteApplicationRepository,
+            PaymentAccountingService paymentAccountingService) {
         this.invoiceRepository = invoiceRepository;
         this.paymentRepository = paymentRepository;
         this.allocationRepository = allocationRepository;
         this.userRepository = userRepository;
         this.creditNoteApplicationRepository = creditNoteApplicationRepository;
+        this.paymentAccountingService = paymentAccountingService;
     }
 
     @Transactional
@@ -88,7 +91,9 @@ public class InvoicePaymentService {
                 request.receivedAt() == null ? Instant.now() : request.receivedAt(),
                 user);
 
-        return toResponse(paymentRepository.saveAndFlush(payment));
+        InvoicePayment savedPayment = paymentRepository.saveAndFlush(payment);
+        paymentAccountingService.postInvoicePayment(savedPayment);
+        return toResponse(savedPayment);
     }
 
     @Transactional(readOnly = true)

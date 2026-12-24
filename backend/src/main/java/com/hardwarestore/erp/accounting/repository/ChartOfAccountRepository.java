@@ -19,5 +19,7 @@ public interface ChartOfAccountRepository
             ChartOfAccount.AccountType accountType
     );
 
+    List<ChartOfAccount> findAllByOrderByAccountCodeAsc();
+
     boolean existsByAccountCode(String accountCode);
 }

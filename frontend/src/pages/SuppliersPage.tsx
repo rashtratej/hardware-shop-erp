@@ -38,6 +38,7 @@ interface SupplierStatement {
     openingBalance: number
     totalBilled: number
     totalPaid: number
+    totalCredited: number
     closingBalance: number
     transactions: StatementTransaction[]
 }
@@ -347,6 +348,10 @@ export default function SuppliersPage() {
                                     <div>
                                         <span>Total Paid</span>
                                         <strong>{currency(statement.totalPaid)}</strong>
+                                    </div>
+                                    <div>
+                                        <span>Total Credited</span>
+                                        <strong>{currency(statement.totalCredited)}</strong>
                                     </div>
                                     <div>
                                         <span>Closing Balance</span>

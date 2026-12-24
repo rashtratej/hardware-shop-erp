@@ -1,3 +1,4 @@
+
 package com.hardwarestore.erp.payables.dto;
 
 import java.math.BigDecimal;
@@ -15,5 +16,6 @@ public record SupplierBillBalanceResponse(
         String paymentStatus,
         BigDecimal billTotal,
         BigDecimal amountPaid,
+        BigDecimal amountCredited,
         BigDecimal outstanding
 ) {}

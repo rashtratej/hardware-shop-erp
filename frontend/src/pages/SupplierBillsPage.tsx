@@ -100,6 +100,7 @@ interface BillBalance {
     paymentStatus: PaymentStatus
     billTotal: number
     amountPaid: number
+    amountCredited: number
     outstanding: number
 }
 
@@ -631,6 +632,7 @@ export default function SupplierBillsPage() {
                                     <div><span>Due date</span><strong>{dateText(detail.dueDate)}</strong></div>
                                     <div><span>Bill total</span><strong>{currency(balance?.billTotal ?? detail.grandTotal)}</strong></div>
                                     <div><span>Paid</span><strong>{currency(balance?.amountPaid)}</strong></div>
+                                    <div><span>Amount credited</span><strong>{currency(balance?.amountCredited)}</strong></div>
                                     <div><span>Outstanding</span><strong>{currency(balance?.outstanding)}</strong></div>
                                 </div>
                                 <div className="sb-table-wrap">

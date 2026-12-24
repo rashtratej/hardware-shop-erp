@@ -59,6 +59,49 @@ public class ChartOfAccount {
     protected ChartOfAccount() {
     }
 
+    public static ChartOfAccount create(
+            String accountCode,
+            String accountName,
+            AccountType accountType,
+            NormalBalance normalBalance,
+            ChartOfAccount parentAccount,
+            String description
+    ) {
+        if (accountCode == null || accountCode.isBlank()) {
+            throw new IllegalArgumentException("Account code is required.");
+        }
+
+        if (accountName == null || accountName.isBlank()) {
+            throw new IllegalArgumentException("Account name is required.");
+        }
+
+        if (accountType == null || normalBalance == null) {
+            throw new IllegalArgumentException(
+                    "Account type and normal balance are required."
+            );
+        }
+
+        if (parentAccount != null && !parentAccount.isActive()) {
+            throw new IllegalArgumentException(
+                    "Parent account must be active."
+            );
+        }
+
+        ChartOfAccount account = new ChartOfAccount();
+        account.accountCode = accountCode.trim();
+        account.accountName = accountName.trim();
+        account.accountType = accountType;
+        account.normalBalance = normalBalance;
+        account.parentAccount = parentAccount;
+        account.systemAccount = false;
+        account.active = true;
+        account.description = description == null || description.isBlank()
+                ? null
+                : description.trim();
+
+        return account;
+    }
+
     public void updateDetails(
             String accountName,
             ChartOfAccount parentAccount,

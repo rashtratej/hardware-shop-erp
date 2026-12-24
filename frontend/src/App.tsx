@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import {
   Navigate,
   NavLink,
@@ -12,6 +13,7 @@ import {
   ClipboardList,
   FileText,
   LayoutDashboard,
+  Landmark,
   LogOut,
   Package,
   ShoppingCart,
@@ -22,19 +24,21 @@ import {
   Warehouse,
 } from 'lucide-react'
 import { useAuth } from './auth/AuthContext'
-import LoginPage from './pages/LoginPage'
-import ProductsPage from './pages/ProductsPage'
-import InventoryPage from './pages/InventoryPage'
-import SalesOrdersPage from './pages/SalesOrdersPage'
-import InvoicesPage from './pages/InvoicesPage'
-import SalesReturnsPage from './pages/SalesReturnsPage'
-import CustomersPage from './pages/CustomersPage'
+const LoginPage = lazy(() => import('./pages/LoginPage'))
+const ProductsPage = lazy(() => import('./pages/ProductsPage'))
+const InventoryPage = lazy(() => import('./pages/InventoryPage'))
+const SalesOrdersPage = lazy(() => import('./pages/SalesOrdersPage'))
+const InvoicesPage = lazy(() => import('./pages/InvoicesPage'))
+const SalesReturnsPage = lazy(() => import('./pages/SalesReturnsPage'))
+const CustomersPage = lazy(() => import('./pages/CustomersPage'))
 import './App.css'
-import ReportsPage from './pages/ReportsPage'
-import SuppliersPage from './pages/SuppliersPage'
-import SupplierBillsPage from './pages/SupplierBillsPage'
-import PurchasingPage from './pages/PurchasingPage'
-import WarehousesPage from './pages/WarehousesPage'
+const ReportsPage = lazy(() => import('./pages/ReportsPage'))
+const SuppliersPage = lazy(() => import('./pages/SuppliersPage'))
+const SupplierBillsPage = lazy(() => import('./pages/SupplierBillsPage'))
+const PurchasingPage = lazy(() => import('./pages/PurchasingPage'))
+const WarehousesPage = lazy(() => import('./pages/WarehousesPage'))
+const ChartOfAccountsPage = lazy(() => import('./pages/ChartOfAccountsPage'))
+const JournalEntriesPage = lazy(() => import('./pages/JournalEntriesPage'))
 
 const navigation = [
   { label: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -49,6 +53,8 @@ const navigation = [
   { label: 'Suppliers', path: '/suppliers', icon: Store },
   { label: 'Payments', path: '/payments', icon: Wallet },
   { label: 'Reports', path: '/reports', icon: ChartNoAxesCombined },
+  { label: 'Chart of Accounts', path: '/accounting/accounts', icon: Landmark },
+  { label: 'Journal Entries', path: '/accounting/journals', icon: FileText },
 ]
 
 function ProtectedRoute() {
@@ -214,8 +220,16 @@ function ModulePlaceholder() {
 
 export default function App() {
   return (
-    <Routes>
-      <Route path="/login" element={<LoginPage />} />
+    <Suspense
+      fallback={
+        <div className="module-placeholder">
+          <p className="eyebrow">LOADING</p>
+          <h1>Loading module...</h1>
+        </div>
+      }
+    >
+      <Routes>
+        <Route path="/login" element={<LoginPage />} />
       <Route element={<ProtectedRoute />}>
         <Route path="/" element={<DashboardPage />} />
         {navigation
@@ -225,7 +239,11 @@ export default function App() {
               key={item.path}
               path={item.path}
               element={
-                item.path === '/purchasing' ? (
+                item.path === '/accounting/accounts' ? (
+                  <ChartOfAccountsPage />
+                ) : item.path === '/accounting/journals' ? (
+                  <JournalEntriesPage />
+                ) : item.path === '/purchasing' ? (
                   <PurchasingPage />
                 ) : item.path === '/payments' ? (
                   <SupplierBillsPage />
@@ -254,7 +272,8 @@ export default function App() {
             />
           ))}
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   )
 }
